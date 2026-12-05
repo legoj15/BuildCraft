@@ -142,6 +142,8 @@ public class BuildCraftGameTests {
         reg.accept("buildcraftunofficial:fe_pipe_bufferless_receiver_demand", () -> buildcraft.transport.pipe.flow.PipeFlowRedstoneFluxDemandTester::testBufferlessReceiverReportsDemand);
         // ... and the probe leaves no trace: its insert rolls back (and on 1.21.1 the F3 OFFERED counter skips it).
         reg.accept("buildcraftunofficial:fe_pipe_demand_probe_rolls_back", () -> buildcraft.transport.pipe.flow.PipeFlowRedstoneFluxDemandTester::testDemandProbeRollsBack);
+        // ... and a pipe fed at its full rate takes it every tick whichever block ticks first (#260: halved, flickered).
+        reg.accept("buildcraftunofficial:fe_pipe_full_rate_whichever_ticks_first", () -> buildcraft.transport.pipe.flow.PipeFlowRedstoneFluxDemandTester::testFullRateWhicheverTicksFirst);
 
         // Transport Storage
         reg.accept("buildcraftunofficial:filtered_buffer_drops", () -> buildcraft.transport.FilteredBufferTester::testFilteredBufferDrops);

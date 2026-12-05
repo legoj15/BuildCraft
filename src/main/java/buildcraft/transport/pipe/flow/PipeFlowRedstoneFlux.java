@@ -110,13 +110,21 @@ public class PipeFlowRedstoneFlux extends AbstractPipeFlowPower implements IFlow
     protected long transferToExternalTile(Direction to, long watts) {
         BCEnergyStorage receiver = pipe.getHolder().getCapabilityFromPipe(to, CapUtil.CAP_ENERGY);
         if (receiver != null) {
-            try (BCTransaction transaction = BCTransaction.openRoot()) {
-                int accepted = receiver.insert((int) watts, transaction);
-                transaction.commit();
-                return watts - accepted;
-            }
+            return offerToReceiver(receiver, watts, maxPower);
         }
         return watts;
+    }
+
+    /** Hands {@code recv} up to {@code max} of {@code watts} and returns the leftover, which stays in the section. A
+     *  section holds up to two ticks' worth (see {@code Section.room}), and the distribution offers all of it to a lone
+     *  receiver, so without the cap a pipe that had stalled would hand a machine twice its rate in one tick.
+     *  Package-visible for {@code PipeFlowRedstoneFluxDemandTester}. */
+    static long offerToReceiver(BCEnergyStorage recv, long watts, long max) {
+        try (BCTransaction transaction = BCTransaction.openRoot()) {
+            int accepted = recv.insert((int) Math.min(watts, max), transaction);
+            transaction.commit();
+            return watts - accepted;
+        }
     }
 
     @Override
@@ -184,7 +192,7 @@ public class PipeFlowRedstoneFlux extends AbstractPipeFlowPower implements IFlow
         public int insert(int maxReceive, BCTransactionContext transaction) {
             if (isReceiver && maxReceive > 0) {
                 stepSections();
-                long maxCanAccept = maxPower - (internalPower + internalNextPower);
+                long maxCanAccept = room();
                 if (maxCanAccept <= 0) return 0;
 
                 int accepted = (int) Math.min(maxCanAccept, maxReceive);
@@ -196,6 +204,14 @@ public class PipeFlowRedstoneFlux extends AbstractPipeFlowPower implements IFlow
                 }
             }
             return 0;
+        }
+
+        /** How much more this section may take this tick: up to the rate per tick, and two ticks' worth held in all.
+         *  {@code internalPower} is last tick's power, which this pipe's own tick sends on; when the source or the pipe
+         *  before it ticks first, it is still here. Counting it against the per-tick rate (#260) took the full rate
+         *  only every other tick, halving the throughput of any source offering more than half of it. */
+        private long room() {
+            return Math.min(maxPower - internalNextPower, 2 * maxPower - (internalPower + internalNextPower));
         }
 
         @Override
@@ -210,7 +226,8 @@ public class PipeFlowRedstoneFlux extends AbstractPipeFlowPower implements IFlow
 
         @Override
         public long getCapacityAsLong() {
-            return maxPower;
+            // What a section may hold (Section.room): reporting the per-tick rate would read over 100% full.
+            return 2 * maxPower;
         }
 
         @Override
@@ -227,7 +244,7 @@ public class PipeFlowRedstoneFlux extends AbstractPipeFlowPower implements IFlow
         long receivePowerInternal(long sent) {
             if (sent > 0) {
                 stepSections();
-                long max = maxPower - (internalPower + internalNextPower);
+                long max = room();
                 if (max <= 0) {
                     return sent;
                 }

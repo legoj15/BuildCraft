@@ -101,6 +101,67 @@ public class PipeFlowRedstoneFluxDemandTester {
         helper.succeed();
     }
 
+    /** #260: an RF pipe fed at its full rate must take the full rate every tick whichever block ticks first. A section
+     *  holds last tick's power until the pipe's own tick sends it on; when the source (or the pipe before it) ticks
+     *  first, that power is still there when the next offer comes. Counting it against the rate halved the throughput
+     *  of any source offering more than half of it, alternating full and short ticks (the flicker). What a section may
+     *  take stays bounded: one tick's rate per tick, and two ticks' worth in all when nothing drains it.
+     *  Rig: one wood RF pipe; {@code step()} on every section stands in for the tick boundary, the pipe never ticks. */
+    public static void testFullRateWhicheverTicksFirst(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(2, 2, 2);
+        helper.setBlock(pos, BCTransportBlocks.PIPE_HOLDER.get());
+        //? if >=1.21.10 {
+        TilePipeHolder tile = helper.getBlockEntity(pos, TilePipeHolder.class);
+        //?} else {
+        /*TilePipeHolder tile = helper.getBlockEntity(pos);*/
+        //?}
+        tile.onPlacedBy(null, new ItemStack(BCTransportItems.PIPE_WOOD_RF.get()));
+        PipeFlowRedstoneFlux flow = (PipeFlowRedstoneFlux) tile.getPipe().getFlow();
+        flow.reconfigure();
+        int rate = (int) flow.maxPower;
+        PipeFlowRedstoneFlux.Section fromSource = flow.getSection(Direction.NORTH);
+        PipeFlowRedstoneFlux.Section fromPipe = flow.getSection(Direction.SOUTH);
+
+        helper.assertTrue(insert(fromSource, rate) == rate, "fixture: an empty pipe takes its full rate");
+        helper.assertTrue(fromPipe.receivePowerInternal(rate) == 0, "fixture: an empty section takes a pipe's full rate");
+        flow.sections.values().forEach(AbstractPipeFlowPower.Section::step);
+
+        // Last tick's power has not been sent on yet: the source ticked before the pipe.
+        int second = insert(fromSource, rate);
+        helper.assertTrue(second == rate,
+            "with last tick's " + rate + " FE not yet sent on, the source must still get the full " + rate
+                + " FE in; it got " + second);
+        long left = fromPipe.receivePowerInternal(rate);
+        helper.assertTrue(left == 0,
+            "the same holds from the pipe before it; " + left + " of " + rate + " FE was turned away");
+
+        helper.assertTrue(insert(fromSource, rate) == 0, "a second offer in the same tick is over the rate");
+        helper.assertTrue(fromPipe.receivePowerInternal(rate) == rate, "a second push in the same tick is over the rate");
+
+        flow.sections.values().forEach(AbstractPipeFlowPower.Section::step);
+        // Nothing drained: two ticks' worth is waiting, and that is the most a section holds.
+        helper.assertTrue(insert(fromSource, rate) == 0, "a section holding two ticks' worth takes no more");
+        helper.assertTrue(fromPipe.receivePowerInternal(rate) == rate, "nor from a pipe");
+
+        // ... and when its consumer comes back, the pipe still hands over no more than its rate in one tick.
+        buildcraft.platform.transfer.BCEnergyStorage bottomless = new MockSink(Integer.MAX_VALUE);
+        long held = 2L * rate;
+        long kept = PipeFlowRedstoneFlux.offerToReceiver(bottomless, held, rate);
+        helper.assertTrue(kept == held - rate,
+            "a pipe holding " + held + " FE must hand a machine " + rate + " FE in a tick and keep the rest; it kept "
+                + kept);
+
+        helper.succeed();
+    }
+
+    private static int insert(PipeFlowRedstoneFlux.Section section, int amount) {
+        try (BCTransaction tx = BCTransaction.openRoot()) {
+            int accepted = section.insert(amount, tx);
+            tx.commit();
+            return accepted;
+        }
+    }
+
     /** Mimics AE2's bufferless Energy Acceptor: zero capacity/amount, but accepts up to
      *  {@code accepts} energy per insert (its grid's current demand). */
     private static final class MockSink implements buildcraft.platform.transfer.BCEnergyStorage {

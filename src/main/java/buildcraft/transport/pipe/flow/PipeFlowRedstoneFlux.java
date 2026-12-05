@@ -110,13 +110,21 @@ public class PipeFlowRedstoneFlux extends AbstractPipeFlowPower implements IFlow
     protected long transferToExternalTile(Direction to, long watts) {
         BCEnergyStorage receiver = pipe.getHolder().getCapabilityFromPipe(to, CapUtil.CAP_ENERGY);
         if (receiver != null) {
-            try (BCTransaction transaction = BCTransaction.openRoot()) {
-                int accepted = receiver.insert((int) watts, transaction);
-                transaction.commit();
-                return watts - accepted;
-            }
+            return offerToReceiver(receiver, watts, maxPower);
         }
         return watts;
+    }
+
+    /** Hands {@code recv} up to {@code max} of {@code watts} and returns the leftover, which stays in the section. A
+     *  section holds up to two ticks' worth (see {@code Section.room}), and the distribution offers all of it to a lone
+     *  receiver, so without the cap a pipe that had stalled would hand a machine twice its rate in one tick.
+     *  Package-visible for {@code PipeFlowRedstoneFluxDemandTester}. */
+    static long offerToReceiver(BCEnergyStorage recv, long watts, long max) {
+        try (BCTransaction transaction = BCTransaction.openRoot()) {
+            int accepted = recv.insert((int) Math.min(watts, max), transaction);
+            transaction.commit();
+            return watts - accepted;
+        }
     }
 
     @Override
@@ -218,7 +226,8 @@ public class PipeFlowRedstoneFlux extends AbstractPipeFlowPower implements IFlow
 
         @Override
         public long getCapacityAsLong() {
-            return maxPower;
+            // What a section may hold (Section.room): reporting the per-tick rate would read over 100% full.
+            return 2 * maxPower;
         }
 
         @Override

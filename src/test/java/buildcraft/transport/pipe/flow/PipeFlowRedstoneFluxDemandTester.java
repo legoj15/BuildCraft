@@ -143,6 +143,14 @@ public class PipeFlowRedstoneFluxDemandTester {
         helper.assertTrue(insert(fromSource, rate) == 0, "a section holding two ticks' worth takes no more");
         helper.assertTrue(fromPipe.receivePowerInternal(rate) == rate, "nor from a pipe");
 
+        // ... and when its consumer comes back, the pipe still hands over no more than its rate in one tick.
+        buildcraft.platform.transfer.BCEnergyStorage bottomless = new MockSink(Integer.MAX_VALUE);
+        long held = 2L * rate;
+        long kept = PipeFlowRedstoneFlux.offerToReceiver(bottomless, held, rate);
+        helper.assertTrue(kept == held - rate,
+            "a pipe holding " + held + " FE must hand a machine " + rate + " FE in a tick and keep the rest; it kept "
+                + kept);
+
         helper.succeed();
     }
 

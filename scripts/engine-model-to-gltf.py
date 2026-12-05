@@ -48,7 +48,11 @@ def load_model(name, seen=()):
     if not path.is_file():
         sys.exit(f"no compat model {path}")
     data = json.loads(path.read_text(encoding="utf-8"))
-    # "rules" (the facing rotation) is deliberately ignored: the export always faces UP.
+    # The facing rotation rule is ignored on purpose: the export always faces UP, where the
+    # rule is inert. Any other rule would change the geometry, so it stops the export.
+    for rule in data.get("rules", []):
+        if rule.get("type") != "builtin:rotate_facing" or rule.get("from") != "Facing.UP":
+            sys.exit(f"{name}.json has a rule this script does not apply: {rule}")
     unknown = set(data) - {"textures", "parent", "shade", "variables", "rules", "elements"}
     if unknown:
         sys.exit(f"{name}.json uses unsupported keys {sorted(unknown)}")
@@ -239,7 +243,7 @@ class GlbBuilder:
 def engine_quads(textures, elements, stage, progress, offset):
     env = {"progress_size": progress_size(progress)}
     for el in elements:
-        if not isinstance(el.get("faces"), dict):
+        if not isinstance(el.get("faces"), dict) or not el["faces"]:
             sys.exit(f"element {el.get('name')!r} has no faces (only plain cuboids are supported)")
         unknown = set(el) - SUPPORTED_ELEMENT_KEYS
         unknown |= {k for f in el["faces"].values() for k in f} - SUPPORTED_FACE_KEYS

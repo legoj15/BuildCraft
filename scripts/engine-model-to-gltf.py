@@ -44,15 +44,22 @@ EXTENDED_OFFSET_X = 1.5  # metres between the two poses
 def load_model(name, seen=()):
     if name in seen:
         sys.exit(f"parent cycle: {' -> '.join(seen + (name,))}")
-    data = json.loads((MODELS / f"{name}.json").read_text(encoding="utf-8"))
+    path = MODELS / f"{name}.json"
+    if not path.is_file():
+        sys.exit(f"no compat model {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    # "rules" (the facing rotation) is deliberately ignored: the export always faces UP.
+    unknown = set(data) - {"textures", "parent", "shade", "variables", "rules", "elements"}
+    if unknown:
+        sys.exit(f"{name}.json uses unsupported keys {sorted(unknown)}")
     textures = {}
-    elements = data.get("elements")
+    elements = data.get("elements", [])
     variables = data.get("variables", {})
     parent = data.get("parent")
     if parent:
         p_tex, p_el, p_var = load_model(parent.split("/")[-1], seen + (name,))
         textures.update(p_tex)
-        elements = elements or p_el
+        elements = p_el + elements  # the game draws the parent's elements, then the child's
         variables = {**p_var, **variables}
     textures.update(data.get("textures", {}))
     return textures, elements, variables
@@ -232,6 +239,8 @@ class GlbBuilder:
 def engine_quads(textures, elements, stage, progress, offset):
     env = {"progress_size": progress_size(progress)}
     for el in elements:
+        if not isinstance(el.get("faces"), dict):
+            sys.exit(f"element {el.get('name')!r} has no faces (only plain cuboids are supported)")
         unknown = set(el) - SUPPORTED_ELEMENT_KEYS
         unknown |= {k for f in el["faces"].values() for k in f} - SUPPORTED_FACE_KEYS
         if unknown:

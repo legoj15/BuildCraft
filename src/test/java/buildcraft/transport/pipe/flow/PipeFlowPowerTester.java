@@ -13,7 +13,11 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
+import buildcraft.api.core.EnumPipePart;
 import buildcraft.api.properties.BuildCraftProperties;
+import buildcraft.api.statements.IAction;
+import buildcraft.api.statements.IStatementParameter;
+import buildcraft.api.transport.pipe.PipeEventActionActivate;
 
 import buildcraft.core.BCCoreBlocks;
 import buildcraft.core.tile.TileEngineCreative;
@@ -21,8 +25,11 @@ import buildcraft.core.tile.TilePowerConsumerTester;
 
 import buildcraft.lib.test.EntityArenaUtil;
 
+import buildcraft.platform.transfer.BCTransaction;
+
 import buildcraft.transport.BCTransportBlocks;
 import buildcraft.transport.BCTransportItems;
+import buildcraft.transport.BCTransportStatements;
 import buildcraft.transport.tile.TilePipeHolder;
 
 /** End-to-end test for the power-pipe flow chain.
@@ -177,6 +184,115 @@ public class PipeFlowPowerTester {
                     helper.succeed();
                 },
                 "power never flowed through the engine→wood→stone→tester chain");
+    }
+
+    /** #261: a limiter pipe switched off (the iron and diamond kinesis and RF pipes at their last setting) carries
+     *  nothing. It used to stop only asking the pipe before it for power: what it still held it handed on, and what
+     *  a pipe pushed at it on an earlier request it took. The 1.12.2 flows have the same gap, so this is a fix the
+     *  original lacks. It still records what is asked of it, by a pipe or by the machine beside it: a gate's Power
+     *  Requested trigger reads that, and such a gate may be what switches the limiter back on.
+     *  Rig, once per unit: an iron limiter with a stone pipe south of it (the pipe that asks) and one east of it
+     *  (the pipe before it, which it asks in turn), and for MJ a power tester (a machine that always wants power)
+     *  north of it. No block ticks; the limiter's flow is ticked by hand, holding power on its north side that the
+     *  south pipe asked for. */
+    public static void testLimiterSwitchedOffCarriesNothing(GameTestHelper helper) {
+        limiterSwitchedOffCarriesNothing(helper, "MJ", BCTransportItems.PIPE_IRON_POWER.get(),
+                BCTransportItems.PIPE_STONE_POWER.get(), BCTransportStatements.ACTION_IRON_POWER_LIMIT[0],
+                new BlockPos(1, 2, 1), true);
+        limiterSwitchedOffCarriesNothing(helper, "RF", BCTransportItems.PIPE_IRON_RF.get(),
+                BCTransportItems.PIPE_STONE_RF.get(), BCTransportStatements.ACTION_IRON_RF_LIMIT[0],
+                new BlockPos(3, 2, 1), false);
+        helper.succeed();
+    }
+
+    private static void limiterSwitchedOffCarriesNothing(GameTestHelper helper, String unit, Item limiterItem,
+            Item nextItem, IAction switchOff, BlockPos limiterPos, boolean machineNorth) {
+        final long amount = 4;
+        if (machineNorth) {
+            helper.setBlock(limiterPos.north(), BCCoreBlocks.POWER_TESTER.get());
+        }
+        TilePipeHolder limiterTile = placePowerPipe(helper, limiterPos, limiterItem);
+        TilePipeHolder nextTile = placePowerPipe(helper, limiterPos.south(), nextItem);
+        TilePipeHolder beforeTile = placePowerPipe(helper, limiterPos.east(), nextItem);
+        limiterTile.getPipe().refreshConnections();
+        nextTile.getPipe().refreshConnections();
+        beforeTile.getPipe().refreshConnections();
+        AbstractPipeFlowPower before = (AbstractPipeFlowPower) beforeTile.getPipe().getFlow();
+        before.reconfigure();
+        AbstractPipeFlowPower.Section asked = before.getSection(Direction.WEST);
+        AbstractPipeFlowPower limiter = (AbstractPipeFlowPower) limiterTile.getPipe().getFlow();
+        AbstractPipeFlowPower next = (AbstractPipeFlowPower) nextTile.getPipe().getFlow();
+        limiter.reconfigure();
+        next.reconfigure();
+
+        long passedOn = handOn(limiter, next, amount);
+        helper.assertTrue(passedOn == amount, unit + " fixture: a limiter that is on must hand the " + amount
+                + " it holds to the pipe that asked; it handed on " + passedOn);
+        helper.assertTrue(asked.nextPowerQuery > 0,
+                unit + " fixture: a limiter that is on must ask the pipe before it for what is asked of it");
+        asked.nextPowerQuery = 0;
+        // ... and that tick recorded the machine's demand too: only what the off tick records may count below.
+        limiter.getSection(Direction.NORTH).nextPowerQuery = 0;
+
+        // The gate's "off" action, as GateLogic fires it: the limiter reconfigures its flow itself.
+        limiterTile.fireEvent(new PipeEventActionActivate(limiterTile, switchOff, new IStatementParameter[0],
+                EnumPipePart.CENTER));
+        helper.assertTrue(limiter.disabled, unit + " fixture: the off action must reach the flow");
+
+        passedOn = handOn(limiter, next, amount);
+        helper.assertTrue(passedOn == 0,
+                unit + ": a limiter switched off must hand nothing on; the next pipe got " + passedOn);
+        helper.assertTrue(asked.nextPowerQuery == 0, unit + ": a limiter switched off must not ask the pipe before it"
+                + " for power; it asked for " + asked.nextPowerQuery);
+        helper.assertTrue(limiter.getSection(Direction.NORTH).internalPower == amount,
+                unit + ": what it held when switched off stays in it; it holds "
+                        + limiter.getSection(Direction.NORTH).internalPower);
+
+        if (machineNorth) {
+            // That tick asked the machine what it wants, as every tick does.
+            helper.assertTrue(limiter.getSection(Direction.NORTH).nextPowerQuery > 0,
+                    unit + ": a limiter switched off must still record what the machine beside it wants, for the"
+                            + " Power Requested trigger; it recorded nothing (or never connected to the machine)");
+        }
+
+        long turnedAway = limiter.getSection(Direction.SOUTH).receivePowerInternal(amount);
+        helper.assertTrue(turnedAway == amount, unit + ": a limiter switched off must take nothing a pipe pushes at it;"
+                + " it turned away " + turnedAway + " of " + amount);
+
+        limiter.requestPower(Direction.SOUTH, amount);
+        helper.assertTrue(limiter.getSection(Direction.SOUTH).nextPowerQuery == amount,
+                unit + ": a limiter switched off must still record the " + amount + " asked of it, for the Power"
+                        + " Requested trigger; it recorded " + limiter.getSection(Direction.SOUTH).nextPowerQuery);
+
+        // No limiter pipe takes power from a machine today, but switching off is open to any pipe behaviour: one
+        // that does take from machines must refuse them as well.
+        limiter.isReceiver = true;
+        long taken;
+        if (limiter instanceof PipeFlowRedstoneFlux rf) {
+            try (BCTransaction tx = BCTransaction.openRoot()) {
+                taken = rf.getSection(Direction.SOUTH).insert((int) amount, tx);
+                tx.commit();
+            }
+        } else {
+            PipeFlowPower.Section section = ((PipeFlowPower) limiter).getSection(Direction.SOUTH);
+            taken = amount - section.receivePower(amount, false);
+            helper.assertTrue(section.receivePower(amount, true) == amount,
+                    unit + ": nor may it say it would take any when a machine asks first");
+        }
+        helper.assertTrue(taken == 0, unit + ": a pipe switched off must take nothing from a machine; it took " + taken);
+    }
+
+    /** Gives {@code from}'s north side {@code amount} to hold and its south side a request for as much, runs its
+     *  tick, and returns what reached the north side of {@code to}, the pipe south of it. */
+    private static long handOn(AbstractPipeFlowPower from, AbstractPipeFlowPower to, long amount) {
+        from.stepSections();
+        to.stepSections();
+        from.getSection(Direction.NORTH).internalPower = amount;
+        from.getSection(Direction.SOUTH).powerQuery = amount;
+        AbstractPipeFlowPower.Section into = to.getSection(Direction.NORTH);
+        long before = into.internalNextPower;
+        from.onTick();
+        return into.internalNextPower - before;
     }
 
     private static TilePipeHolder placePowerPipe(GameTestHelper helper, BlockPos pos, Item pipeItem) {

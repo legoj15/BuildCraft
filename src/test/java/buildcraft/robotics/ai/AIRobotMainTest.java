@@ -125,6 +125,20 @@ public class AIRobotMainTest {
                 "a flat robot docked on an idle charger waits in a recharge, got " + main.getDelegateAI());
     }
 
+    /** The other side of the two tests above: a dock that neither charges nor is an idle charger (an item pipe's
+     *  station) does not save a flat robot from the shutdown. */
+    @Test
+    public void flatPowerOnADockThatIsNoChargerStillShutsDown() {
+        robot.getBattery().setStored(0);
+        robot.setDockingStation(new PlainStationStub());
+
+        AIRobotMain main = new AIRobotMain(robot);
+        main.preempt(null);
+
+        Assertions.assertInstanceOf(AIRobotShutdown.class, main.getDelegateAI(),
+                "a flat robot docked where nothing will ever charge it shuts down");
+    }
+
     /** A low robot whose home's chunk is not loaded, once a recharge has failed, waits at no cost instead of going
      *  back to its board (which ran it flat and shut it down in the field). It keeps retrying the recharge on the
      *  back-off while it waits, retries at once when the home is back, and works as before from then on. */
@@ -462,6 +476,14 @@ public class AIRobotMainTest {
         @Override
         public boolean providesPower() {
             return true;
+        }
+    }
+
+    /** A station that is no charger of any kind. */
+    private static class PlainStationStub extends PowerStationStub {
+        @Override
+        public boolean providesPower() {
+            return false;
         }
     }
 

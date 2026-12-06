@@ -402,7 +402,8 @@ public class DockingStationPipe extends DockingStation implements IRequestProvid
      *  not switched off. A limiter pipe at its off level is not a charger in either unit: it moves no power
      *  (#261). A robot with no live charger waits on such a station ({@link #isIdleCharger()}) instead of
      *  working itself flat, and charges the moment the pipe comes back on. The switched-off check is made here
-     *  and only here, so this must not be reduced to the flow type or to {@code acceptsForgeEnergy()}. */
+     *  and in {@link #isIdleCharger()}, not in {@code acceptsForgeEnergy()}, so this must not be reduced to the
+     *  flow type or to that. */
     @Override
     public boolean providesPower() {
         IPipeHolder h = getHolder();

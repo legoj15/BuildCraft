@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import buildcraft.api.robots.AIRobot;
+import buildcraft.api.robots.DockingStation;
 import buildcraft.api.robots.IRobotAccess;
 
 /** {@link AIRobotRecharge} completes once the battery reaches the re-pin-safe headroom — Decision 3's
@@ -55,6 +56,68 @@ public class AIRobotRechargeTest {
         TrackedRecharge at = new TrackedRecharge(robot);
         at.update();
         Assertions.assertTrue(at.ended, "at the threshold the recharge terminates");
+    }
+
+    /** #264: a robot already docked and charging when the limiter under its station is switched off must not sit
+     *  there forever -- the recharge ends as a failure, so AIRobotMain backs off and searches for another
+     *  charger instead of waiting on a station that can no longer deliver. */
+    @Test
+    public void aDockThatStopsProvidingPowerEndsTheRechargeUnsuccessfully() {
+        robot.getBattery().setStored(IRobotAccess.MAX_POWER / 2); // below the headroom line, so it would wait
+        ChargingStationStub dock = new ChargingStationStub();
+        dock.providesPower = false; // the limiter under the station is at its off level
+        robot.setDockingStation(dock);
+        TrackedRecharge recharge = new TrackedRecharge(robot);
+
+        recharge.update();
+
+        Assertions.assertTrue(recharge.ended,
+                "a docked robot whose station no longer provides power gives up rather than wait there forever");
+        Assertions.assertFalse(recharge.success(),
+                "...and reports the recharge as failed, so AIRobotMain backs off and searches again");
+    }
+
+    /** A robot that has filled up has recharged, whatever its dock says by then: the battery is asked first. */
+    @Test
+    public void aFullRobotOnADockThatStoppedProvidingPowerStillSucceeds() {
+        robot.getBattery().setStored(IRobotAccess.MAX_POWER);
+        ChargingStationStub dock = new ChargingStationStub();
+        dock.providesPower = false;
+        robot.setDockingStation(dock);
+        TrackedRecharge recharge = new TrackedRecharge(robot);
+
+        recharge.update();
+
+        Assertions.assertTrue(recharge.ended, "a full robot ends the recharge");
+        Assertions.assertTrue(recharge.success(), "...as a success, though the dock no longer provides power");
+    }
+
+    /** The control for the test above: at the same low charge, a dock that still provides power keeps waiting. */
+    @Test
+    public void aDockThatStillProvidesPowerKeepsWaiting() {
+        robot.getBattery().setStored(IRobotAccess.MAX_POWER / 2);
+        robot.setDockingStation(new ChargingStationStub());
+        TrackedRecharge recharge = new TrackedRecharge(robot);
+
+        recharge.update();
+
+        Assertions.assertFalse(recharge.ended, "a robot still charging at a powered dock keeps waiting");
+        Assertions.assertTrue(recharge.success(), "and nothing about it failed");
+    }
+
+    /** A docking station the test can switch the charger off under, as a limiter pipe at its off level is. */
+    private static class ChargingStationStub extends DockingStation {
+        boolean providesPower = true;
+
+        @Override
+        public Iterable<buildcraft.api.statements.StatementSlot> getActiveActions() {
+            return java.util.Collections.emptyList();
+        }
+
+        @Override
+        public boolean providesPower() {
+            return providesPower;
+        }
     }
 
     /** Records termination through {@code end()}. */

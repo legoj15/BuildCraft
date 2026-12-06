@@ -39,6 +39,7 @@ import buildcraft.api.transport.IInjectable;
 import buildcraft.api.transport.pipe.IFlowFluid;
 import buildcraft.api.transport.pipe.IFlowItems;
 import buildcraft.api.transport.pipe.IFlowPower;
+import buildcraft.api.transport.pipe.IFlowPowerLike;
 import buildcraft.api.transport.pipe.IFlowRedstoneFlux;
 import buildcraft.api.transport.pipe.IPipeHolder;
 import buildcraft.lib.inventory.ItemHandlerTransactor;
@@ -397,10 +398,16 @@ public class DockingStationPipe extends DockingStation implements IRequestProvid
     /** A station is a charger when its pipe carries power it can hand to a docked robot: MJ kinesis directly, or
      *  Forge-Energy (RF) kinesis through {@link #acceptsForgeEnergy()}. This is what {@code AIRobotRecharge}
      *  searches for and what {@code AIRobotMain} consults before shutting a docked robot down, so an RF station
-     *  must say yes exactly when it can really deliver -- see {@link #acceptsForgeEnergy()}. */
+     *  must say yes exactly when it can really deliver: when {@link #acceptsForgeEnergy()} does and the pipe is
+     *  not switched off. A limiter pipe at its off level is not a charger in either unit: it moves no power
+     *  (#261), so a station on one would hold a robot waiting there (#264). That check is made here and only
+     *  here, so this must not be reduced to the flow type or to {@code acceptsForgeEnergy()}. */
     @Override
     public boolean providesPower() {
         IPipeHolder h = getHolder();
+        if (isHostFlowSwitchedOff(h)) {
+            return false;
+        }
         boolean mjKinesis = h != null && h.getPipe() != null && h.getPipe().getFlow() instanceof IFlowPower;
         return mjKinesis || acceptsForgeEnergy();
     }
@@ -409,13 +416,24 @@ public class DockingStationPipe extends DockingStation implements IRequestProvid
      *  robot's battery (see {@code RobotStationPluggable#getInternalCapability}). Gated like every other BC
      *  machine's FE surface and read live: MJ&lt;-&gt;RF autoconversion must be on (nothing under
      *  {@code powerMode = MJ_ONLY}, whose contract is that machines take MJ exclusively), and the RF pipes must
-     *  not be switched off by {@code disableRfPipe}. The first check after the flow type is the cheap, config-free
-     *  one, so MJ and item stations never touch config. */
+     *  not be switched off by {@code disableRfPipe}. The flow type is checked first, so MJ and item stations
+     *  never touch config. A limiter at its off level does not close this surface,
+     *  as it does not close the MJ one: the flow pushes nothing while off, but it still records what the docked
+     *  robot asks for, and the Power Requested trigger reading that may be what switches the pipe back on. Only
+     *  {@link #providesPower()} says no for it. */
     public boolean acceptsForgeEnergy() {
         IPipeHolder h = getHolder();
         return h != null && h.getPipe() != null && h.getPipe().getFlow() instanceof IFlowRedstoneFlux
             && MjAPI.isRfAutoConversionEnabled()
             && !BCTransportConfig.disableRfPipe.get();
+    }
+
+    /** True when the host pipe's flow is a power flow switched off by the pipe's behaviour (an iron or diamond
+     *  limiter at its off level): such a pipe moves no power, so the station on it is not a charger. */
+    private static boolean isHostFlowSwitchedOff(@Nullable IPipeHolder h) {
+        return h != null && h.getPipe() != null
+            && h.getPipe().getFlow() instanceof IFlowPowerLike flow
+            && flow.isTransferDisabled();
     }
 
     // ── Request network (Ph8) ─────────────────────────────────────────────

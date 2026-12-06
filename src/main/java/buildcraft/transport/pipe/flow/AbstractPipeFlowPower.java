@@ -49,7 +49,8 @@ import buildcraft.lib.net.NetEnumUtil;
  * The {@code long} arithmetic in the distribution step uses {@link BigInteger} to stay overflow-safe
  * at MJ magnitudes; for the RF subclass (int-range values) this is numerically identical to the old
  * {@code int} math. NBT keys ({@code isReceiver}/{@code displayPower}/{@code displayFlow}), the custom
- * payload format, and the client-resync-through-constructor path are byte-identical to the old classes.
+ * payload format, and the client-resync-through-constructor path are byte-identical to the old classes
+ * ({@code disabled} is saved besides, since #264).
  */
 public abstract class AbstractPipeFlowPower extends PipeFlow implements IDebuggable {
     public static final int NET_POWER_AMOUNTS = 2;
@@ -67,6 +68,13 @@ public abstract class AbstractPipeFlowPower extends PipeFlow implements IDebugga
      *  is asked of it is still recorded, as there: the Power Requested trigger reads it, and a gate may be what
      *  switches the pipe back on. Connections are not affected. */
     protected boolean disabled = false;
+
+    /** True while the pipe's behaviour has switched this flow off: {@code IFlowPowerLike.isTransferDisabled()}.
+     *  No {@code @Override}: this base class does not itself implement that interface, the concrete MJ and RF
+     *  subclasses do and pick this up through it. */
+    public boolean isTransferDisabled() {
+        return disabled;
+    }
 
     private long currentWorldTime;
 
@@ -111,6 +119,9 @@ public abstract class AbstractPipeFlowPower extends PipeFlow implements IDebugga
     public CompoundTag writeToNbt() {
         CompoundTag nbt = super.writeToNbt();
         nbt.putBoolean("isReceiver", isReceiver);
+        // Saved so a pipe loaded switched off is off before its first tick: reconfigure(), which sets this from the
+        // behaviour, first runs then, and a Docking Station on the pipe may be asked whether it charges sooner.
+        nbt.putBoolean("disabled", disabled);
         // Include display data for initial chunk-load sync (NBT path); the custom networking handles
         // incremental updates after this.
         int[] powers = new int[6];
@@ -128,6 +139,10 @@ public abstract class AbstractPipeFlowPower extends PipeFlow implements IDebugga
     @Override
     public void readFromNbt(CompoundTag nbt) {
         isReceiver = NBTUtilBC.getBoolean(nbt, "isReceiver", false);
+        // A tag without the key (a save from before it, a hand-written one) leaves the flag as it is: false on a
+        // fresh flow, until the first tick's reconfigure() says otherwise, and on a live one what the behaviour last
+        // set.
+        disabled = NBTUtilBC.getBoolean(nbt, "disabled", disabled);
         int[] powers = NBTUtilBC.getIntArray(nbt, "displayPower", new int[6]);
         int[] flows = NBTUtilBC.getIntArray(nbt, "displayFlow", new int[6]);
         for (Direction face : Direction.values()) {

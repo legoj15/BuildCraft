@@ -18,7 +18,9 @@ import buildcraft.robotics.IStationFilter;
 /** Flies the robot to a power-providing station and recharges. Releases every resource lock first (the robot
  *  is going away), drops all motion, and terminates once the battery reaches the headroom threshold —
  *  {@code MAX_POWER - MAX_POWER/200} (Decision 3's re-pin-safe headroom, not 7.1.x's hard 500). A powered station
- *  it cannot reach is passed over for the next-nearest one. */
+ *  it cannot reach is passed over for the next-nearest one, and a dock that stops providing power while the robot
+ *  sits on it (a limiter switched off under it, #264) ends the recharge as a failure, unless the battery has
+ *  already reached the threshold. */
 public class AIRobotRecharge extends AIRobot implements StationOutcome {
 
     public AIRobotRecharge(IRobotAccess iRobot) {
@@ -48,6 +50,16 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
     @Override
     public void update() {
         if (robot.getPower() >= IRobotAccess.MAX_POWER - IRobotAccess.MAX_POWER / 200) {
+            terminate();
+            return;
+        }
+        DockingStation dock = robot.getDockingStation();
+        // The station the robot is docked at may stop providing power while it waits there (a limiter switched off
+        // under it): charging would never finish, so report the recharge failed and let AIRobotMain back off and
+        // search again. This only runs once no delegate holds the robot (AIRobot.cycle calls update() on an AI
+        // with no delegate), so it cannot fire while the search-and-goto is still flying there.
+        if (dock != null && !dock.providesPower()) {
+            setSuccess(false);
             terminate();
         }
     }

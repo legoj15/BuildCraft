@@ -20,11 +20,11 @@ import buildcraft.robotics.IStationFilter;
  *  {@code MAX_POWER - MAX_POWER/200} (Decision 3's re-pin-safe headroom, not 7.1.x's hard 500). A powered station
  *  it cannot reach is passed over for the next-nearest one. With no live charger in reach at all, a switched-off
  *  one ({@link DockingStation#isIdleCharger}, a limiter at its off level, #264) is somewhere to wait instead of a
- *  reason to work on and shut down for good: the robot heads for it and retries the live search every
- *  {@link #IDLE_RETRY_TICKS} of waiting there, so it moves to a live charger that has appeared, provided it has
- *  the charge to fly there ({@link #IDLE_LEAVE_POWER}). A dock that can
- *  neither charge nor be waited on (an RF station closed by config) ends the recharge as a failure, unless the
- *  battery has already reached the threshold. */
+ *  reason to work on and shut down for good: the robot heads for it and waits. While it holds charge to spare
+ *  ({@link #IDLE_LEAVE_POWER}) it tries the live search again every {@link #IDLE_RETRY_TICKS}, and so moves to
+ *  a live charger that has appeared; below that it stays where it is. A dock that can neither charge nor be
+ *  waited on (an RF station closed by config) ends the recharge as a failure, unless the battery has already
+ *  reached the threshold. */
 public class AIRobotRecharge extends AIRobot implements StationOutcome {
 
     public AIRobotRecharge(IRobotAccess iRobot) {
@@ -59,9 +59,13 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
 
     /** The least charge a robot waiting on an idle charger leaves it with. A flight undocks the robot and drains
      *  it, and the main AI shuts a robot down for good the moment it is flat off a dock, so one with less than
-     *  this stays where the wait costs nothing. A quarter of the safety level pays for a long flight several
-     *  times over. */
-    static final long IDLE_LEAVE_POWER = IRobotAccess.SAFETY_POWER / 4;
+     *  this stays where the wait costs nothing. The trip can fail, and then the robot flies back: at 0.3 MJ a tick
+     *  and ten ticks a block, a flight at the full reach of a goto (~96 blocks) costs about 290 MJ each way, and
+     *  a path search that finds nothing up to 300 MJ. Half the safety level (1,000 MJ) covers one such trip out
+     *  and back with a failed search, and a robot that spent it is under the floor and does not set off again.
+     *  Several unreachable live chargers in a row can still cost more: that is the risk every low robot's
+     *  recharge flight runs, not one of the idle wait. */
+    static final long IDLE_LEAVE_POWER = IRobotAccess.SAFETY_POWER / 2;
 
     private boolean stationUnavailable;
 
@@ -90,7 +94,9 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
         if (dock == null) {
             // Every trip that ends well ends docked, so this is a robot whose station was taken from under it
             // (removed: the registry undocks whoever sat on it). It is charging nowhere: fail, and let
-            // AIRobotMain search again, rather than hold it here for good.
+            // AIRobotMain search again, rather than hold it here for good. Whatever an earlier search of this
+            // recharge said about a station being busy or out of reach is not about this.
+            stationUnavailable = false;
             setSuccess(false);
             terminate();
             return;

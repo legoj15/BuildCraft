@@ -104,9 +104,10 @@ public class AIRobotStationFallbackTest {
         Assertions.assertSame(idle, robot.getDockingStation(), "and the robot is still docked on the idle charger");
     }
 
-    /** A robot waiting on an idle charger leaves it for a live one only with the charge to fly there: a flight
+    /** A robot waiting on an idle charger leaves it for a live one only with charge to spare: a flight
      *  undocks it and drains it, and a robot that runs flat off its dock is shut down for good. With less than
-     *  {@code AIRobotRecharge.IDLE_LEAVE_POWER} it stays where the wait costs nothing. */
+     *  {@code AIRobotRecharge.IDLE_LEAVE_POWER} it stays where the wait costs nothing, both when the recharge
+     *  starts and at each retry. */
     @Test
     public void aNearlyFlatRobotOnAnIdleChargerDoesNotSetOffForALiveOne() {
         Station idle = new Station(HOME, false, true);

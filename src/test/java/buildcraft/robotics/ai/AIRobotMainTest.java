@@ -108,9 +108,9 @@ public class AIRobotMainTest {
     }
 
     /** The twin of the test above for a switched-off charger (#264): a flat robot docked on an idle charger (a
-     *  limiter at its off level) is not shut down either. It waits there at no cost and the recharge branch takes
-     *  over instead (and fails here only because the mock registry has nowhere to charge from), so the robot is
-     *  still there, still asking its pipe for power, when the pipe comes back on. */
+     *  limiter at its off level) is not shut down either. The recharge branch takes over instead and the
+     *  recharge stays running on that dock without a search (a flat robot has not the charge to fly anywhere),
+     *  so the robot is still there, still asking its pipe for power, when the pipe comes back on. */
     @Test
     public void flatPowerOnAnIdleChargerWaitsInsteadOfShuttingDown() {
         robot.getBattery().setStored(0);

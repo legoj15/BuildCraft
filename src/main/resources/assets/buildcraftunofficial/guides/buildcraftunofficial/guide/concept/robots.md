@@ -24,7 +24,7 @@ First craft a blank Redstone Board and give it a job in the Programming Table, w
 
 A programmed robot is placed by right-clicking a [Docking Station](../item/robot_station.md) on a pipe. That station becomes the robot's **home**: it is linked to it, returns to it to sleep, and reads its orders from the gate on that pipe. Robots use other stations too, to pick up and drop off cargo, to fetch tools, and to recharge. Whether a station hands out or takes in cargo is decided by the gate on its pipe, so a station with no gate is only a parking spot and, on a kinesis pipe, a charger.
 
-Recharging needs no gate: any station attached to a kinesis (power) pipe charges whatever docks on it. A robot flies off to recharge when its battery drops below a fifth; if it finds nowhere to charge it keeps working until it is flat, then shuts down where it stands.
+Recharging needs no gate: any station attached to a kinesis (power) pipe charges whatever docks on it, unless that pipe is an iron or diamond limiter switched off. A robot flies off to recharge when its battery drops below a fifth; if every charger it can reach is switched off it waits on one until the power returns, and if it finds nowhere to charge at all it keeps working until it is flat, then shuts down where it stands.
 
 ## Giving orders
 

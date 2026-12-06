@@ -20,7 +20,7 @@ The strongest conduit there is, with a valve to match.
 
 ## Pipe Mechanics
 
-The Diamond Kinesis Pipe carries up to 256 MJ/t by default - the highest of any Kinesis Pipe - and, like the Iron Kinesis Pipe, acts as a power limiter. Right-click it with a wrench to cycle the cap through seven steps, from its full rate down to nothing, so even the largest power line can be metered precisely.
+The Diamond Kinesis Pipe carries up to 256 MJ/t by default - the highest of any Kinesis Pipe - and, like the Iron Kinesis Pipe, acts as a power limiter. Right-click it with a wrench to cycle the cap through seven steps, from its full rate down to nothing, so even the largest power line can be metered precisely. A Docking Station on a pipe set to nothing charges no robots until the cap is raised again.
 
 The current limit is shown on the pipe and confirmed in an on-screen message each time you change it. Power is fed into the network by a Wooden Kinesis Pipe.
 

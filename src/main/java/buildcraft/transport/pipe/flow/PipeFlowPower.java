@@ -205,7 +205,7 @@ public class PipeFlowPower extends AbstractPipeFlowPower implements IFlowPower {
 
         @Override
         long receivePowerInternal(long sent) {
-            if (sent > 0) {
+            if (sent > 0 && !disabled) {
                 stepSections();
                 debugPowerOffered += sent;
                 internalNextPower += sent;
@@ -216,7 +216,7 @@ public class PipeFlowPower extends AbstractPipeFlowPower implements IFlowPower {
 
         @Override
         public long receivePower(long microJoules, boolean simulate) {
-            if (isReceiver) {
+            if (isReceiver && !disabled) {
                 if (!simulate) {
                     return this.receivePowerInternal(microJoules);
                 }

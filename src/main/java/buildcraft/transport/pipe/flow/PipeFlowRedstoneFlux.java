@@ -190,7 +190,7 @@ public class PipeFlowRedstoneFlux extends AbstractPipeFlowPower implements IFlow
 
         @Override
         public int insert(int maxReceive, BCTransactionContext transaction) {
-            if (isReceiver && maxReceive > 0) {
+            if (isReceiver && !disabled && maxReceive > 0) {
                 stepSections();
                 long maxCanAccept = room();
                 if (maxCanAccept <= 0) return 0;
@@ -242,7 +242,7 @@ public class PipeFlowRedstoneFlux extends AbstractPipeFlowPower implements IFlow
 
         @Override
         long receivePowerInternal(long sent) {
-            if (sent > 0) {
+            if (sent > 0 && !disabled) {
                 stepSections();
                 long max = room();
                 if (max <= 0) {

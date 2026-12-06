@@ -60,6 +60,12 @@ public abstract class AbstractPipeFlowPower extends PipeFlow implements IDebugga
 
     /** Per-tick transfer cap; {@code -1} = not yet configured (triggers a lazy {@link #reconfigure()}). */
     protected long maxPower = -1;
+    /** Switched off by the pipe's behaviour (a limiter pipe at its last setting): the pipe moves no power. It hands
+     *  on none of what it holds (that waits until it is switched back on, and like any power in a pipe is not
+     *  saved), takes nothing in, and does not ask the pipe before it for any (#261). Of those the 1.12.2 flows
+     *  gated only the last (and a pull-from-a-machine stub that moved nothing), which left the rest running. What
+     *  is asked of it is still recorded, as there: the Power Requested trigger reads it, and a gate may be what
+     *  switches the pipe back on. Connections are not affected. */
     protected boolean disabled = false;
 
     private long currentWorldTime;
@@ -166,6 +172,9 @@ public abstract class AbstractPipeFlowPower extends PipeFlow implements IDebugga
     public void getDebugInfo(List<String> left, List<String> right, Direction side) {
         left.add("maxPower = " + formatMaxPower());
         left.add("isReceiver = " + isReceiver);
+        if (disabled) {
+            left.add("switched off: moves no power");
+        }
         left.add(
             "internalPower = " + arrayToString(s -> s.internalPower) + " <- " + arrayToString(s -> s.internalNextPower)
         );
@@ -229,7 +238,7 @@ public abstract class AbstractPipeFlowPower extends PipeFlow implements IDebugga
 
         for (Direction face : Direction.values()) {
             Section s = sections.get(face);
-            if (s.internalPower > 0) {
+            if (!disabled && s.internalPower > 0) {
                 long totalPowerQuery = 0;
                 for (Direction face2 : Direction.values()) {
                     if (face != face2) {

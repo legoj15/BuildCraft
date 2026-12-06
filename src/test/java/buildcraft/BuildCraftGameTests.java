@@ -131,6 +131,8 @@ public class BuildCraftGameTests {
         // directly by PipeFlowRendererPowerGeometryTester.
         reg.accept("buildcraftunofficial:power_pipe_engine_to_tester", () -> buildcraft.transport.pipe.flow.PipeFlowPowerTester::testEngineThroughDiamondPipesPowersTester);
         reg.accept("buildcraftunofficial:power_display_survives_client_resync", () -> buildcraft.transport.pipe.flow.PipeFlowPowerTester::testPowerDisplaySurvivesClientResync);
+        // A limiter pipe switched off hands nothing on and takes nothing in, yet still records demand (#261), MJ and RF.
+        reg.accept("buildcraftunofficial:power_limiter_switched_off_carries_nothing", () -> buildcraft.transport.pipe.flow.PipeFlowPowerTester::testLimiterSwitchedOffCarriesNothing);
 
         // Pipe cargo must keep item components (enchantments/custom name/damage) across save-reload —
         // the in-transit ItemStack used to round-trip through a lossy id+count helper.

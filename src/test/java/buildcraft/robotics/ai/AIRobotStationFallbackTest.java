@@ -29,7 +29,7 @@ import buildcraft.robotics.entity.RobotSleepReason;
  *  powered station in reach; going to sleep likewise gave up when home was out of reach. Both now try the powered
  *  stations in order of distance until one flight succeeds.
  *
- *  <p>Every goto here but the idle-charger test's fails at once: the registry resolves no station ({@code getStation} is null, so
+ *  <p>Every goto here but those to an idle charger fails at once: the registry resolves no station ({@code getStation} is null, so
  *  {@link AIRobotGotoStation} ends unsuccessful in {@code start()}), and records each station asked for, so the
  *  order of the attempts is what is observed. */
 public class AIRobotStationFallbackTest {
@@ -107,11 +107,29 @@ public class AIRobotStationFallbackTest {
     /** A robot waiting on an idle charger leaves it for a live one only with charge to spare: a flight
      *  undocks it and drains it, and a robot that runs flat off its dock is shut down for good. With less than
      *  {@code AIRobotRecharge.IDLE_LEAVE_POWER} it stays where the wait costs nothing, both when the recharge
-     *  starts and at each retry. */
+     *  starts and at each retry. With it, a retry tries the nearest live charger and no other: the floor pays for
+     *  one failed trip, and a tour of every live charger the robot cannot reach would run it flat off its dock.
+     *  A retry that fails leaves the recharge waiting on the idle charger. */
     @Test
     public void aNearlyFlatRobotOnAnIdleChargerDoesNotSetOffForALiveOne() {
         Station idle = new Station(HOME, false, true);
-        robot.setDockingStation(idle); // the registry still lists the two powered stations, neither reachable
+        robot.setDockingStation(idle);
+        // The two powered stations stay listed and unreachable; the idle one resolves, as a real one would.
+        robot.setRegistry(new MockRobotAccess.InertRobotRegistry() {
+            @Override
+            public Collection<DockingStation> getStations() {
+                return List.of(stations.get(0), stations.get(1), idle);
+            }
+
+            @Override
+            public DockingStation getStation(BlockPos pos, Direction side) {
+                if (idle.getPos().equals(pos) && idle.side() == side) {
+                    return idle;
+                }
+                asked.add(pos);
+                return null;
+            }
+        });
 
         robot.getBattery().setStored(AIRobotRecharge.IDLE_LEAVE_POWER - 1);
         Parent parent = new Parent(robot);
@@ -130,7 +148,41 @@ public class AIRobotStationFallbackTest {
             recharge.update();
         }
 
-        Assertions.assertTrue(asked.contains(NEAR), "with the charge to fly, the live stations are tried, got " + asked);
+        Assertions.assertEquals(List.of(NEAR), asked, "with charge to spare, the nearest live station is tried, alone");
+        Assertions.assertNull(parent.ended, "and the failed retry leaves the recharge waiting");
+        // This goto fails before it undocks; in the world a failed flight undocks the robot and the idle
+        // fallback docks it again, which a game test would have to show.
+        Assertions.assertSame(idle, robot.getDockingStation(), "on the idle charger");
+    }
+
+    /** A recharge that starts on an idle charger (after a load, say) with charge to spare looks no further than
+     *  the nearest live charger either, for the same reason as a retry. */
+    @Test
+    public void aRechargeStartedOnAnIdleChargerTriesTheNearestLiveOneOnly() {
+        Station idle = new Station(HOME, false, true);
+        robot.setDockingStation(idle);
+        robot.setRegistry(new MockRobotAccess.InertRobotRegistry() {
+            @Override
+            public Collection<DockingStation> getStations() {
+                return List.of(stations.get(0), stations.get(1), idle);
+            }
+
+            @Override
+            public DockingStation getStation(BlockPos pos, Direction side) {
+                if (idle.getPos().equals(pos) && idle.side() == side) {
+                    return idle;
+                }
+                asked.add(pos);
+                return null;
+            }
+        });
+        robot.getBattery().setStored(AIRobotRecharge.IDLE_LEAVE_POWER);
+        Parent parent = new Parent(robot);
+
+        parent.startDelegateAI(new AIRobotRecharge(robot));
+
+        Assertions.assertEquals(List.of(NEAR), asked, "the nearest live station is tried, alone");
+        Assertions.assertNull(parent.ended, "and the recharge waits on the idle charger");
     }
 
     @Test

@@ -33,6 +33,7 @@ import net.minecraft.world.level.storage.ValueOutput;
 //?}
 
 import buildcraft.api.boards.RedstoneBoardRobot;
+import buildcraft.api.core.EnumPipePart;
 import buildcraft.api.core.IZone;
 import buildcraft.api.mj.IMjReceiver;
 import buildcraft.api.mj.MjAPI;
@@ -42,6 +43,9 @@ import buildcraft.api.robots.EntityRobotBase;
 import buildcraft.api.robots.IRobotRegistry;
 import buildcraft.api.robots.RobotManager;
 import buildcraft.api.properties.BuildCraftProperties;
+import buildcraft.api.statements.IAction;
+import buildcraft.api.statements.IStatementParameter;
+import buildcraft.api.transport.pipe.PipeEventActionActivate;
 import buildcraft.core.BCCoreBlocks;
 import buildcraft.core.tile.TileEngineCreative;
 import buildcraft.lib.BCLibConfig;
@@ -51,6 +55,7 @@ import buildcraft.lib.test.EntityArenaUtil;
 import buildcraft.lib.test.FeHandlerAccess;
 import buildcraft.transport.BCTransportBlocks;
 import buildcraft.transport.BCTransportItems;
+import buildcraft.transport.BCTransportStatements;
 import buildcraft.api.transport.IInjectable;
 import buildcraft.transport.tile.TilePipeHolder;
 
@@ -98,7 +103,7 @@ public class RobotStationPluggableTester {
     private static final int KINESIS_CHARGE_WORK_TICKS = 390;
     private static final int RF_CHARGE_WORK_TICKS = 150;
 
-    /** The work budget of {@link #whenStationRegistered} and of the FE-gate test's three-station poll, counted from the
+    /** The work budget of {@link #whenStationRegistered} and of the FE-gate test's five-station poll, counted from the
      *  arena cell ticking like the two above (each poll's own budget adds {@code EntityArenaUtil.CELL_READY_TICKS},
      *  and each manifest's {@code max_ticks} stays above that sum): a station registers on its pipe's first tick, and
      *  that starts only once the pipe's chunk ticks, which the framework does not wait for beyond the structure's. */
@@ -657,20 +662,30 @@ public class RobotStationPluggableTester {
      *  for a robot actually docked, not merely reserving. {@code providesPower()} is what makes
      *  {@code AIRobotRecharge}/{@code AIRobotMain} treat the station as a charger, so it must be true for an RF
      *  station exactly when that station can really deliver (never a charger that cannot charge, or a robot
-     *  would fly to it and starve), and must not move for MJ or item stations. */
+     *  would fly to it and starve), and must not move for MJ or item stations. A limiter pipe at its off level is
+     *  not a charger either, in both units, and switches back to being one the moment it is turned on (#264). */
     public static void testRfStationForgeEnergyIsGatedLikeEveryMachine(GameTestHelper helper) {
         BlockPos rfPos = new BlockPos(1, 2, 2);
         BlockPos mjPos = new BlockPos(3, 2, 2);
         BlockPos itemPos = new BlockPos(5, 2, 2);
+        // #264's rig, one row over in the same cell: the two limiter pipes, whose off level is a gate action.
+        BlockPos mjLimiterPos = new BlockPos(1, 2, 3);
+        BlockPos rfLimiterPos = new BlockPos(3, 2, 3);
         TilePipeHolder rfPipe = placePowerPipe(helper, rfPos, BCTransportItems.PIPE_WOOD_RF.get());
         TilePipeHolder mjPipe = placePowerPipe(helper, mjPos, BCTransportItems.PIPE_STONE_POWER.get());
         TilePipeHolder itemPipe = placeItemPipe(helper, itemPos);
+        TilePipeHolder mjLimiterPipe = placePowerPipe(helper, mjLimiterPos, BCTransportItems.PIPE_IRON_POWER.get());
+        TilePipeHolder rfLimiterPipe = placePowerPipe(helper, rfLimiterPos, BCTransportItems.PIPE_IRON_RF.get());
         RobotStationPluggable rfPlug = install(rfPipe, Direction.UP);
         RobotStationPluggable mjPlug = install(mjPipe, Direction.UP);
         RobotStationPluggable itemPlug = install(itemPipe, Direction.UP);
+        install(mjLimiterPipe, Direction.UP);
+        RobotStationPluggable rfLimiterPlug = install(rfLimiterPipe, Direction.UP);
         BlockPos rfAbs = helper.absolutePos(rfPos);
         BlockPos mjAbs = helper.absolutePos(mjPos);
         BlockPos itemAbs = helper.absolutePos(itemPos);
+        BlockPos mjLimiterAbs = helper.absolutePos(mjLimiterPos);
+        BlockPos rfLimiterAbs = helper.absolutePos(rfLimiterPos);
 
         EntityArenaUtil.tickUntil(helper, EntityArenaUtil.CELL_READY_TICKS + FE_GATE_WORK_TICKS,
                 EntityArenaUtil.whenCellTicking(helper, EntityArenaUtil.CELL_READY_TICKS, FE_GATE_WORK_TICKS,
@@ -678,13 +693,19 @@ public class RobotStationPluggableTester {
                             IRobotRegistry registry = RobotManager.registryProvider.getRegistry(helper.getLevel());
                             return registry.getStation(rfAbs, Direction.UP) != null
                                     && registry.getStation(mjAbs, Direction.UP) != null
-                                    && registry.getStation(itemAbs, Direction.UP) != null;
+                                    && registry.getStation(itemAbs, Direction.UP) != null
+                                    && registry.getStation(mjLimiterAbs, Direction.UP) != null
+                                    && registry.getStation(rfLimiterAbs, Direction.UP) != null;
                         }),
                 () -> {
                     IRobotRegistry registry = RobotManager.registryProvider.getRegistry(helper.getLevel());
                     DockingStationPipe rfStation = (DockingStationPipe) registry.getStation(rfAbs, Direction.UP);
                     DockingStationPipe mjStation = (DockingStationPipe) registry.getStation(mjAbs, Direction.UP);
                     DockingStationPipe itemStation = (DockingStationPipe) registry.getStation(itemAbs, Direction.UP);
+                    DockingStationPipe mjLimiterStation =
+                            (DockingStationPipe) registry.getStation(mjLimiterAbs, Direction.UP);
+                    DockingStationPipe rfLimiterStation =
+                            (DockingStationPipe) registry.getStation(rfLimiterAbs, Direction.UP);
                     TestRobot robot = new TestRobot(helper.getLevel());
                     rfStation.takeAsMain(robot);
                     robot.dock(rfStation);
@@ -753,6 +774,42 @@ public class RobotStationPluggableTester {
                                 "an item-pipe station must never expose Forge Energy");
                         helper.assertTrue(!itemStation.providesPower(), "an item-pipe station provides no power");
 
+                        // #264: a limiter pipe at its off level is not a charger. providesPower() is what
+                        // AIRobotRecharge searches on and AIRobotMain consults before shutting a robot down, so a
+                        // station that advertised power its switched-off pipe can no longer hand on held a low
+                        // robot waiting there forever. The FE surface of a docked robot stays open while off, like the
+                        // MJ one: the off flow pushes nothing through it, but it still reads the robot's demand
+                        // there, and the Power Requested trigger on that may be what switches the pipe back on.
+                        TestRobot rfLimiterRobot = new TestRobot(helper.getLevel());
+                        rfLimiterStation.takeAsMain(rfLimiterRobot);
+                        rfLimiterRobot.dock(rfLimiterStation);
+                        helper.assertTrue(mjLimiterStation.providesPower(),
+                                "an iron kinesis limiter at its on level is a charger");
+                        helper.assertTrue(rfLimiterStation.providesPower(),
+                                "an iron RF limiter at its on level is a charger");
+                        helper.assertTrue(rfLimiterPlug.getInternalCapability(CapUtil.CAP_ENERGY) != null,
+                                "and a robot docked on it gets the converting Forge Energy surface");
+
+                        setLimiterLevel(mjLimiterPipe, BCTransportStatements.ACTION_IRON_POWER_LIMIT[0]);
+                        setLimiterLevel(rfLimiterPipe, BCTransportStatements.ACTION_IRON_RF_LIMIT[0]);
+                        helper.assertTrue(!mjLimiterStation.providesPower(),
+                                "an iron kinesis limiter switched to its off level is not a charger");
+                        helper.assertTrue(!rfLimiterStation.providesPower(),
+                                "an iron RF limiter switched to its off level is not a charger");
+                        helper.assertTrue(rfLimiterPlug.getInternalCapability(CapUtil.CAP_ENERGY) != null,
+                                "but the docked robot's Forge Energy surface stays, so its demand is still read");
+
+                        setLimiterLevel(mjLimiterPipe,
+                                BCTransportStatements.ACTION_IRON_POWER_LIMIT[
+                                        BCTransportStatements.ACTION_IRON_POWER_LIMIT.length - 1]);
+                        setLimiterLevel(rfLimiterPipe,
+                                BCTransportStatements.ACTION_IRON_RF_LIMIT[
+                                        BCTransportStatements.ACTION_IRON_RF_LIMIT.length - 1]);
+                        helper.assertTrue(mjLimiterStation.providesPower(),
+                                "switched back on, the kinesis limiter is a charger again");
+                        helper.assertTrue(rfLimiterStation.providesPower(),
+                                "switched back on, the RF limiter is a charger again");
+
                         // The gate is read live: back to MJ_ONLY with a docked robot closes it again.
                         robot.dock(rfStation);
                         scope.apply(BCLibConfig.PowerMode.MJ_ONLY, 0.1, false);
@@ -763,10 +820,19 @@ public class RobotStationPluggableTester {
                         RfStationTestSupport.removeStation(helper, rfAbs, Direction.UP);
                         RfStationTestSupport.removeStation(helper, mjAbs, Direction.UP);
                         RfStationTestSupport.removeStation(helper, itemAbs, Direction.UP);
+                        RfStationTestSupport.removeStation(helper, mjLimiterAbs, Direction.UP);
+                        RfStationTestSupport.removeStation(helper, rfLimiterAbs, Direction.UP);
                     }
                     helper.succeed();
                 },
-                "the RF / MJ / item stations never registered");
+                "the RF / MJ / item / limiter stations never registered");
+    }
+
+    /** Sets a limiter pipe's level the way a gate's action does: {@code PipeEventActionActivate} makes the behaviour
+     *  reconfigure its flow itself, so the pipe's answer is immediate (the off level is index 0 of the limit list,
+     *  the full rate the last -- the list runs from the lowest limit up). */
+    private static void setLimiterLevel(TilePipeHolder pipe, IAction action) {
+        pipe.fireEvent(new PipeEventActionActivate(pipe, action, new IStatementParameter[0], EnumPipePart.CENTER));
     }
 
     /** Minimal concrete {@link EntityRobotBase} for tests — a real {@link MjBattery} and dock-state

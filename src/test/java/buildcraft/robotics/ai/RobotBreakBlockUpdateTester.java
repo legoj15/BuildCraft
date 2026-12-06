@@ -15,6 +15,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -27,9 +28,12 @@ import buildcraft.api.mj.MjAPI;
 import buildcraft.lib.misc.BlockUtil;
 import buildcraft.lib.test.EntityArenaUtil;
 import buildcraft.robotics.BCRoboticsEntities;
+import buildcraft.robotics.BlockClaims;
 import buildcraft.robotics.ZonePinnedRobot;
+import buildcraft.robotics.boards.BoardRobotLumberjack;
 import buildcraft.robotics.boards.BoardRobotLumberjackNBT;
 import buildcraft.robotics.entity.EntityRobot;
+import buildcraft.robotics.entity.RobotStatus;
 
 /**
  * Regression coverage for the user-reported "lumberjack robots leave behind unsupported vines" bug.
@@ -306,6 +310,10 @@ public class RobotBreakBlockUpdateTester {
             helper.assertTrue(level.getBlockState(v).is(Blocks.VINE),
                     "precondition: vine at " + v + " must survive placement");
         }
+        for (BlockPos log : List.of(logBottom, logMid, logTop)) {
+            // The chop gate below reads "no log here", which a log that never got placed would satisfy too.
+            helper.assertTrue(level.getBlockState(log).is(BlockTags.LOGS), "precondition: a log must stand at " + log);
+        }
 
         EntityRobot robot = new ZonePinnedRobot(helper, BoardRobotLumberjackNBT.INSTANCE);
         Vec3 pos = Vec3.atCenterOf(helper.absolutePos(robotRel));
@@ -314,17 +322,25 @@ public class RobotBreakBlockUpdateTester {
         robot.setItemInUse(new ItemStack(Items.DIAMOND_AXE));
         level.addFreshEntity(robot);
 
-        // The whole lifecycle in one poll: the chop is done when the trunk is gone, and the canopy's
+        // The whole lifecycle in one poll: the chop is done when no log stands in the trunk, and the canopy's
         // aftermath is done when no leaf remains. Each poll drives one manual leaf-decay wave through
         // the public BlockState.randomTick delegate (the natural random-tick path, just not left to
         // chance) — decaying leaves must pop their anchored strands the same way decaying logs do.
         BlockPos regionMin = helper.absolutePos(new BlockPos(0, 0, 0));
         BlockPos regionMax = helper.absolutePos(new BlockPos(5, 6, 4));
+        LumberjackTrace trace = new LumberjackTrace(level, helper.absolutePos(BlockPos.ZERO), robot,
+                List.of(logBottom, logMid, logTop));
         EntityArenaUtil.tickUntil(helper, CANOPY_POLL_TICKS,
                 EntityArenaUtil.whenCellTicking(helper, EntityArenaUtil.CELL_READY_TICKS, CANOPY_WORK_TICKS, () -> {
-                    boolean chopped = level.getBlockState(logBottom).isAir()
-                            && level.getBlockState(logMid).isAir()
-                            && level.getBlockState(logTop).isAir();
+                    trace.observe();
+                    // Chopped means no LOG stands in a trunk cell, not that the cells are air. Once the trunk vines are
+                    // gone the strand vines may spread again (vanilla caps vines per area), and a random tick of one can
+                    // grow a vine around the corner into a vacated cell, where it holds on to a skirt leaf (and may hang
+                    // a cell lower from there). A wait for air there never ends, since this condition is what starts the
+                    // leaves decaying (#263). Such a vine must still fall with its leaf: the last check below asks.
+                    boolean chopped = !level.getBlockState(logBottom).is(BlockTags.LOGS)
+                            && !level.getBlockState(logMid).is(BlockTags.LOGS)
+                            && !level.getBlockState(logTop).is(BlockTags.LOGS);
                     if (!chopped) {
                         return false;
                     }
@@ -348,8 +364,13 @@ public class RobotBreakBlockUpdateTester {
                             return false;
                         }
                     }
+                    for (BlockPos trunk : List.of(logBottom, logMid, logTop)) {
+                        if (!level.getBlockState(trunk).isAir()) {
+                            return false;
+                        }
+                    }
                     return true;
-                }, () -> canopyStall(level, robot, List.of(logBottom, logMid, logTop), regionMin, regionMax, allVines)),
+                }, () -> canopyStall(level, robot, trace, regionMin, regionMax, allVines)),
                 helper::succeed,
                 "the lumberjack robot never finished the chop-and-decay lifecycle (trunk chopped, every leaf decayed and"
                         + " every vine fallen)",
@@ -357,12 +378,10 @@ public class RobotBreakBlockUpdateTester {
     }
 
     /** Which stage of the canopy lifecycle never finished, and what the robot was doing then. */
-    private static String canopyStall(ServerLevel level, EntityRobot robot, List<BlockPos> logs, BlockPos regionMin,
+    private static String canopyStall(ServerLevel level, EntityRobot robot, LumberjackTrace trace, BlockPos regionMin,
                                       BlockPos regionMax, List<BlockPos> vines) {
         StringBuilder out = new StringBuilder();
-        for (BlockPos log : logs) {
-            if (!level.getBlockState(log).isAir()) out.append("log left at ").append(log).append("; ");
-        }
+        out.append(trace.describe()).append("; ");
         for (BlockPos p : BlockPos.betweenClosed(regionMin, regionMax)) {
             BlockState s = level.getBlockState(p);
             if (s.getBlock() instanceof LeavesBlock) out.append("leaf left at ").append(p).append(' ').append(s).append("; ");
@@ -377,6 +396,91 @@ public class RobotBreakBlockUpdateTester {
         robot.getDebugInfo(left, right, Direction.UP);
         out.append("robot removed=").append(robot.isRemoved()).append(' ').append(left).append(' ').append(right);
         return out.toString();
+    }
+
+    /**
+     * What a lumberjack did to a trunk and when, for a stall message (issue #263: the canopy test once stalled with the
+     * robot asleep and a trunk cell still occupied). {@link #observe} is called on every poll once the cell ticks. It
+     * records the poll's game tick, counted from the robot's spawn, when it first sees the robot's status changed (what
+     * it is doing, and why it sleeps, with its battery) or a trunk cell no longer holding a log, and what the cell holds
+     * instead. {@link #describe} then says where the robot is and what each occupied trunk cell holds (offsets from the
+     * arena origin). For a cell that still holds a log it says why the board does not take it: whether the board still
+     * counts it a candidate, whether a robot holds it and whether this robot's search memory has it as unreachable; an
+     * expected, unclaimed log that is neither noted unreachable nor a candidate is ruled out by the gate filter or the
+     * refusal memory. {@link #describe} is for the stall only, after the robot's last useful tick: the candidate check
+     * marks the board's skipped-refusal flags and the unreachable lookup drops expired notes, so it is not a read to
+     * make mid-run.
+     */
+    private static final class LumberjackTrace {
+        private final ServerLevel level;
+        private final BlockPos origin;
+        private final EntityRobot robot;
+        private final List<BlockPos> logs;
+        private final long spawnTick;
+        private final List<String> events = new ArrayList<>();
+        private final boolean[] gone;
+        private RobotStatus lastStatus;
+
+        LumberjackTrace(ServerLevel level, BlockPos origin, EntityRobot robot, List<BlockPos> logs) {
+            this.level = level;
+            this.origin = origin;
+            this.robot = robot;
+            this.logs = logs;
+            this.spawnTick = level.getGameTime();
+            this.gone = new boolean[logs.size()];
+        }
+
+        void observe() {
+            long age = level.getGameTime() - spawnTick;
+            RobotStatus status = robot.getStatus();
+            if (!status.equals(lastStatus)) {
+                events.add("t+" + age + " " + status + " battery " + MjAPI.formatMj(robot.getPower()) + " MJ");
+                lastStatus = status;
+            }
+            for (int i = 0; i < logs.size(); i++) {
+                BlockState state = level.getBlockState(logs.get(i));
+                if (!gone[i] && !state.is(BlockTags.LOGS)) {
+                    gone[i] = true;
+                    events.add("t+" + age + " log " + offset(logs.get(i)) + " gone"
+                            + (state.isAir() ? "" : ", the cell holds " + state));
+                }
+            }
+        }
+
+        String describe() {
+            StringBuilder out = new StringBuilder();
+            out.append("t+").append(level.getGameTime() - spawnTick).append(" robot at ").append(offset(robot.blockPosition()))
+                    .append(" status ").append(robot.getStatus()).append(" events ").append(events).append("; ");
+            BoardRobotLumberjack board = robot.getBoard() instanceof BoardRobotLumberjack b ? b : null;
+            for (BlockPos log : logs) {
+                BlockState state = level.getBlockState(log);
+                if (state.isAir()) {
+                    continue;
+                }
+                if (!state.is(BlockTags.LOGS)) {
+                    out.append("trunk cell ").append(offset(log)).append(" holds ").append(state).append("; ");
+                    continue;
+                }
+                out.append("log standing at ").append(offset(log));
+                if (board == null) {
+                    out.append(" (the robot's board is not a lumberjack's); ");
+                    continue;
+                }
+                boolean expected = board.isExpectedBlock(level, log);
+                boolean claimed = BlockClaims.isClaimed(robot.getRegistry(), log);
+                boolean unreachable = robot.isKnownUnreachableBlock(log);
+                boolean candidate = board.isSearchCandidate(level, log);
+                out.append(" (board expects it ").append(expected).append(", claimed ").append(claimed)
+                        .append(", noted unreachable ").append(unreachable).append(", search candidate ").append(candidate)
+                        .append(expected && !claimed && !unreachable && !candidate ? ", so ruled out by the gate filter or the refusal memory" : "")
+                        .append("); ");
+            }
+            return out.toString();
+        }
+
+        private String offset(BlockPos pos) {
+            return pos.subtract(origin).toShortString();
+        }
     }
 
     /** Every exit of a lumberjack test: the robot goes (it would keep scanning, or sleeping, past the test) and so

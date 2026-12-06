@@ -84,6 +84,8 @@ out. Commit shas are kept so each line can be traced.
 - Chute, Filtered Buffer and Requester drive comparators (8.0 dropped it for Chute and Buffer) — 5093ff96e — 7.1
 - RF pipe upgrade recipes for every tier plus a reverse recipe back to MJ — 6610f95ea — new (?)
 - `disableRfPipe` removes the RF pipe recipes too, so disabled pipes can't be crafted — e12ebb5da — reworked
+- RF pipes carry their full rate whichever block ticks first (1.12.2 counted last tick's power against the rate, which halved it) — b7b1c4ec3 — fix
+- A limiter pipe (iron or diamond, kinesis or RF) at its off level moves no power; 1.12.2 only stopped it asking for more — fd4283f14 — fix
 - Stone, cobblestone and quartz pipes take any block of their type via tags; Stone Pipes need true stone, not granite — 57eec3c3d, ef2def321 — reworked
 - Wooden Diamond fluid pipe actually filters — ca38b60c3 — fix (?)
 - Item pipes connect to the Auto Workbench, Assembly, Integration and Advanced Crafting tables — 29af443fe — new (?)

@@ -18,7 +18,7 @@ import buildcraft.robotics.IStationFilter;
 /** Flies the robot to a power-providing station and recharges. Releases every resource lock first (the robot
  *  is going away), drops all motion, and terminates once the battery reaches the headroom threshold —
  *  {@code MAX_POWER - MAX_POWER/200} (Decision 3's re-pin-safe headroom, not 7.1.x's hard 500). A powered station
- *  it cannot reach is passed over for the next-nearest one. With no live charger in reach at all, a switched-off
+ *  it cannot reach is passed over for the next-nearest one (except from an idle charger, below). With no live charger in reach at all, a switched-off
  *  one ({@link DockingStation#isIdleCharger}, a limiter at its off level, #264) is somewhere to wait instead of a
  *  reason to work on and shut down for good: the robot heads for it and waits. While it holds charge to spare
  *  ({@link #IDLE_LEAVE_POWER}) it tries the live search again every {@link #IDLE_RETRY_TICKS}, and so moves to
@@ -67,7 +67,8 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
      *  way, and a path search that finds nothing up to 300 MJ. Half the safety level (1,000 MJ) covers one such
      *  trip out and back with a failed search, with about 20 blocks each way to spare for a route that winds
      *  (the reach limits a path's weight, not its length), and a robot that spent it is under the floor and
-     *  does not set off again; a retry tries the nearest live charger only, so one retry is one trip. A longer
+     *  does not set off again; a retry tries the nearest live charger only, so one retry is one such trip, as
+     *  long as the idle charger it left is still there to come back to. A longer
      *  winding route, or a flight given up part of the way (which has paid for the search that found the way
      *  out and pays for one back, a few MJ each in open air), can still cost more: that is the risk every low
      *  robot's recharge flight runs. */
@@ -117,8 +118,9 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
             // fail the recharge and work on until the robot shuts down for good, but look for a live charger
             // that has appeared every IDLE_RETRY_TICKS. A retry that finds no live station
             // does not move the robot, and the idle fallback that follows picks the station it sits on at once
-            // (AIRobotSearchStation). A retry that finds one undocks the robot to fly there, and if no path
-            // leads there it flies back to wait, so it is made only with charge to spare (IDLE_LEAVE_POWER).
+            // (AIRobotSearchStation). A retry that finds one undocks the robot to fly there; if that fails, on the
+            // spot or part of the way, the idle fallback docks it again from wherever it is, so the retry is
+            // made only with charge to spare (IDLE_LEAVE_POWER).
             if (++idleWaitTicks >= IDLE_RETRY_TICKS) {
                 idleWaitTicks = 0;
                 if (!mustStayOnIdleCharger(dock)) {
@@ -151,8 +153,8 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
             if (!ai.success()) {
                 if (!idleSearch) {
                     // No live charger anywhere in reach: an idle charger is somewhere to wait rather than a
-                    // reason to work on and die (#264). A robot already docked on one is picked at once, so this
-                    // fallback leaves it exactly where it is.
+                    // reason to work on and die (#264). A robot still docked on one is picked at once and stays
+                    // exactly where it is; one that a failed retry undocked flies back to the nearest.
                     idleSearch = true;
                     // Kept across the idle search: a live charger that exists but was busy or out of reach is
                     // still the reason, should the idle search find nothing either.

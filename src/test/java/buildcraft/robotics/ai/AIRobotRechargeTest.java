@@ -32,11 +32,26 @@ public class AIRobotRechargeTest {
     @Test
     public void doesNotTerminateBelowTheThreshold() {
         robot.getBattery().setStored(IRobotAccess.MAX_POWER / 2); // safely below the headroom line
+        robot.setDockingStation(new ChargingStationStub());
         TrackedRecharge recharge = new TrackedRecharge(robot);
 
         recharge.update();
 
         Assertions.assertFalse(recharge.ended, "a half-charged robot keeps charging");
+    }
+
+    /** A robot whose station was taken from under it (the station removed: the registry undocks whoever sat on it)
+     *  is charging nowhere. The recharge ends as a failure, so the main AI searches again; waiting on would hold
+     *  it idle in mid-air for good. */
+    @Test
+    public void aRobotLeftWithNoDockFailsTheRecharge() {
+        robot.getBattery().setStored(IRobotAccess.MAX_POWER / 2);
+        TrackedRecharge recharge = new TrackedRecharge(robot);
+
+        recharge.update();
+
+        Assertions.assertTrue(recharge.ended, "no dock and no flight under way: nothing to wait for");
+        Assertions.assertFalse(recharge.success());
     }
 
     @Test
@@ -47,6 +62,7 @@ public class AIRobotRechargeTest {
         // behaviourally (the two tests above only bound it to (MAX_POWER/2, MAX_POWER]).
         long threshold = IRobotAccess.MAX_POWER - IRobotAccess.MAX_POWER / 200;
 
+        robot.setDockingStation(new ChargingStationStub());
         robot.getBattery().setStored(threshold - 1);
         TrackedRecharge justBelow = new TrackedRecharge(robot);
         justBelow.update();
@@ -58,23 +74,45 @@ public class AIRobotRechargeTest {
         Assertions.assertTrue(at.ended, "at the threshold the recharge terminates");
     }
 
-    /** #264: a robot already docked and charging when the limiter under its station is switched off must not sit
-     *  there forever -- the recharge ends as a failure, so AIRobotMain backs off and searches for another
-     *  charger instead of waiting on a station that can no longer deliver. */
+    /** #264 follow-up: a switched-off charger is somewhere to wait, never a reason to work on and die. A
+     *  below-threshold robot docked on an idle charger keeps waiting there; the live search is retried only
+     *  every {@code AIRobotRecharge.IDLE_RETRY_TICKS}, so a single update() before that interval starts
+     *  nothing. */
     @Test
-    public void aDockThatStopsProvidingPowerEndsTheRechargeUnsuccessfully() {
+    public void anIdleChargerIsWaitedOnRatherThanFailed() {
         robot.getBattery().setStored(IRobotAccess.MAX_POWER / 2); // below the headroom line, so it would wait
         ChargingStationStub dock = new ChargingStationStub();
-        dock.providesPower = false; // the limiter under the station is at its off level
+        dock.providesPower = false; // the limiter under the station is at its off level...
+        dock.idleCharger = true; // ...but the station charges again the moment the pipe comes back on
+        robot.setDockingStation(dock);
+        TrackedRecharge recharge = new TrackedRecharge(robot);
+
+        recharge.update();
+
+        Assertions.assertFalse(recharge.ended,
+                "a robot with no live charger waits docked on the switched-off one instead of giving up");
+        Assertions.assertTrue(recharge.success(), "and nothing about it failed");
+    }
+
+    /** The dock that is neither: a station that can no longer charge and is no idle charger either (an RF
+     *  station closed by config). The recharge fails there as before idle chargers existed, and the station
+     *  counts as one that exists but cannot be used now. */
+    @Test
+    public void aDockThatIsNeitherALiveNorAnIdleChargerFailsTheRecharge() {
+        robot.getBattery().setStored(IRobotAccess.MAX_POWER / 2); // below the headroom line
+        ChargingStationStub dock = new ChargingStationStub();
+        dock.providesPower = false; // and idleCharger left false: there is nothing to wait for here
         robot.setDockingStation(dock);
         TrackedRecharge recharge = new TrackedRecharge(robot);
 
         recharge.update();
 
         Assertions.assertTrue(recharge.ended,
-                "a docked robot whose station no longer provides power gives up rather than wait there forever");
+                "a docked robot whose station can neither charge nor be waited on gives up");
         Assertions.assertFalse(recharge.success(),
                 "...and reports the recharge as failed, so AIRobotMain backs off and searches again");
+        Assertions.assertTrue(StationOutcome.unavailable(recharge),
+                "...and reports the station as one that exists but cannot be used now");
     }
 
     /** A robot that has filled up has recharged, whatever its dock says by then: the battery is asked first. */
@@ -108,6 +146,7 @@ public class AIRobotRechargeTest {
     /** A docking station the test can switch the charger off under, as a limiter pipe at its off level is. */
     private static class ChargingStationStub extends DockingStation {
         boolean providesPower = true;
+        boolean idleCharger;
 
         @Override
         public Iterable<buildcraft.api.statements.StatementSlot> getActiveActions() {
@@ -117,6 +156,11 @@ public class AIRobotRechargeTest {
         @Override
         public boolean providesPower() {
             return providesPower;
+        }
+
+        @Override
+        public boolean isIdleCharger() {
+            return idleCharger;
         }
     }
 

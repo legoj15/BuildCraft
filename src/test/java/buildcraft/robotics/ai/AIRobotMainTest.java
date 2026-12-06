@@ -107,6 +107,38 @@ public class AIRobotMainTest {
                 "the recharge branch fired (and its failure armed the cooldown)");
     }
 
+    /** The twin of the test above for a switched-off charger (#264): a flat robot docked on an idle charger (a
+     *  limiter at its off level) is not shut down either. The recharge branch takes over instead and the
+     *  recharge stays running on that dock without a search (a flat robot has not the charge to fly anywhere),
+     *  so the robot is still there, still asking its pipe for power, when the pipe comes back on. */
+    @Test
+    public void flatPowerOnAnIdleChargerWaitsInsteadOfShuttingDown() {
+        robot.getBattery().setStored(0);
+        robot.setDockingStation(new IdlePowerStationStub());
+
+        AIRobotMain main = new AIRobotMain(robot);
+        main.preempt(null);
+
+        // Shutdown is skipped because the station is an idle charger; the recharge branch wins instead, and the
+        // recharge stays on that dock: a flat robot has not the charge to fly anywhere else.
+        Assertions.assertTrue(main.getDelegateAI() instanceof AIRobotRecharge,
+                "a flat robot docked on an idle charger waits in a recharge, got " + main.getDelegateAI());
+    }
+
+    /** The other side of the two tests above: a dock that neither charges nor is an idle charger (an item pipe's
+     *  station) does not save a flat robot from the shutdown. */
+    @Test
+    public void flatPowerOnADockThatIsNoChargerStillShutsDown() {
+        robot.getBattery().setStored(0);
+        robot.setDockingStation(new PlainStationStub());
+
+        AIRobotMain main = new AIRobotMain(robot);
+        main.preempt(null);
+
+        Assertions.assertInstanceOf(AIRobotShutdown.class, main.getDelegateAI(),
+                "a flat robot docked where nothing will ever charge it shuts down");
+    }
+
     /** A low robot whose home's chunk is not loaded, once a recharge has failed, waits at no cost instead of going
      *  back to its board (which ran it flat and shut it down in the field). It keeps retrying the recharge on the
      *  back-off while it waits, retries at once when the home is back, and works as before from then on. */
@@ -443,6 +475,28 @@ public class AIRobotMainTest {
 
         @Override
         public boolean providesPower() {
+            return true;
+        }
+    }
+
+    /** A station that is no charger of any kind. */
+    private static class PlainStationStub extends PowerStationStub {
+        @Override
+        public boolean providesPower() {
+            return false;
+        }
+    }
+
+    /** A charging station whose pipe is switched off: no power for now, but a charger a flat robot waits on
+     *  rather than shuts down. */
+    private static class IdlePowerStationStub extends PowerStationStub {
+        @Override
+        public boolean providesPower() {
+            return false;
+        }
+
+        @Override
+        public boolean isIdleCharger() {
             return true;
         }
     }

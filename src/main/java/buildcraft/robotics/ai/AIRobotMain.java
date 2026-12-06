@@ -77,8 +77,10 @@ public class AIRobotMain extends AIRobot {
             abortDelegateAI();
             return;
         }
+        // A flat robot docked on an idle charger waits there rather than shuts down: the wait costs nothing and
+        // keeps its demand on the pipe, which may be what switches the pipe back on.
         if (robot.getPower() <= IRobotAccess.SHUTDOWN_POWER
-                && (robot.getDockingStation() == null || !robot.getDockingStation().providesPower())
+                && (dock == null || (!dock.providesPower() && !dock.isIdleCharger()))
                 && !AIRobotWaitForHome.homeForbids(robot)) {
             if (!(ai instanceof AIRobotShutdown)) {
                 BCLog.logger.info("Shutting down robot " + robot + " - no power");

@@ -663,7 +663,8 @@ public class RobotStationPluggableTester {
      *  {@code AIRobotRecharge}/{@code AIRobotMain} treat the station as a charger, so it must be true for an RF
      *  station exactly when that station can really deliver (never a charger that cannot charge, or a robot
      *  would fly to it and starve), and must not move for MJ or item stations. A limiter pipe at its off level is
-     *  not a charger either, in both units, and switches back to being one the moment it is turned on (#264). */
+     *  not a charger either, in both units, but an idle charger a robot with no live one waits on, and it switches
+     *  back to being a charger the moment it is turned on (#264). */
     public static void testRfStationForgeEnergyIsGatedLikeEveryMachine(GameTestHelper helper) {
         BlockPos rfPos = new BlockPos(1, 2, 2);
         BlockPos mjPos = new BlockPos(3, 2, 2);
@@ -773,20 +774,27 @@ public class RobotStationPluggableTester {
                         helper.assertTrue(itemPlug.getInternalCapability(CapUtil.CAP_ENERGY) == null,
                                 "an item-pipe station must never expose Forge Energy");
                         helper.assertTrue(!itemStation.providesPower(), "an item-pipe station provides no power");
+                        helper.assertTrue(!itemStation.isIdleCharger(),
+                                "an item-pipe station is never a charger, not even an idle one");
 
-                        // #264: a limiter pipe at its off level is not a charger. providesPower() is what
-                        // AIRobotRecharge searches on and AIRobotMain consults before shutting a robot down, so a
-                        // station that advertised power its switched-off pipe can no longer hand on held a low
-                        // robot waiting there forever. The FE surface of a docked robot stays open while off, like the
-                        // MJ one: the off flow pushes nothing through it, but it still reads the robot's demand
-                        // there, and the Power Requested trigger on that may be what switches the pipe back on.
+                        // #264: a limiter pipe at its off level is not a charger (providesPower() is what
+                        // AIRobotRecharge searches on), but it IS an idle charger: a robot with no live charger
+                        // waits on it (isIdleCharger) instead of working on until it shuts down for good, and
+                        // charges the moment the pipe comes back on. The FE surface of a docked robot stays open
+                        // while off, like the MJ one: the off flow pushes nothing through it, but it still reads
+                        // the robot's demand there, and the Power Requested trigger on that may be what switches
+                        // the pipe back on.
                         TestRobot rfLimiterRobot = new TestRobot(helper.getLevel());
                         rfLimiterStation.takeAsMain(rfLimiterRobot);
                         rfLimiterRobot.dock(rfLimiterStation);
                         helper.assertTrue(mjLimiterStation.providesPower(),
                                 "an iron kinesis limiter at its on level is a charger");
+                        helper.assertTrue(!mjLimiterStation.isIdleCharger(),
+                                "at its on level the kinesis limiter is a live charger, not an idle one");
                         helper.assertTrue(rfLimiterStation.providesPower(),
                                 "an iron RF limiter at its on level is a charger");
+                        helper.assertTrue(!rfLimiterStation.isIdleCharger(),
+                                "at its on level the RF limiter is a live charger, not an idle one");
                         helper.assertTrue(rfLimiterPlug.getInternalCapability(CapUtil.CAP_ENERGY) != null,
                                 "and a robot docked on it gets the converting Forge Energy surface");
 
@@ -794,8 +802,12 @@ public class RobotStationPluggableTester {
                         setLimiterLevel(rfLimiterPipe, BCTransportStatements.ACTION_IRON_RF_LIMIT[0]);
                         helper.assertTrue(!mjLimiterStation.providesPower(),
                                 "an iron kinesis limiter switched to its off level is not a charger");
+                        helper.assertTrue(mjLimiterStation.isIdleCharger(),
+                                "switched off, the kinesis limiter is an idle charger: a robot with no live one waits on it");
                         helper.assertTrue(!rfLimiterStation.providesPower(),
                                 "an iron RF limiter switched to its off level is not a charger");
+                        helper.assertTrue(rfLimiterStation.isIdleCharger(),
+                                "switched off, the RF limiter is an idle charger too");
                         helper.assertTrue(rfLimiterPlug.getInternalCapability(CapUtil.CAP_ENERGY) != null,
                                 "but the docked robot's Forge Energy surface stays, so its demand is still read");
 
@@ -807,8 +819,12 @@ public class RobotStationPluggableTester {
                                         BCTransportStatements.ACTION_IRON_RF_LIMIT.length - 1]);
                         helper.assertTrue(mjLimiterStation.providesPower(),
                                 "switched back on, the kinesis limiter is a charger again");
+                        helper.assertTrue(!mjLimiterStation.isIdleCharger(),
+                                "and a live charger only, no longer an idle one");
                         helper.assertTrue(rfLimiterStation.providesPower(),
                                 "switched back on, the RF limiter is a charger again");
+                        helper.assertTrue(!rfLimiterStation.isIdleCharger(),
+                                "and a live charger only, no longer an idle one");
 
                         // The gate is read live: back to MJ_ONLY with a docked robot closes it again.
                         robot.dock(rfStation);

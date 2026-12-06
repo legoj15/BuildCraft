@@ -21,7 +21,8 @@ import buildcraft.robotics.IStationFilter;
  *  it cannot reach is passed over for the next-nearest one. With no live charger in reach at all, a switched-off
  *  one ({@link DockingStation#isIdleCharger}, a limiter at its off level, #264) is somewhere to wait instead of a
  *  reason to work on and shut down for good: the robot heads for it and retries the live search every
- *  {@link #IDLE_RETRY_TICKS} of waiting there, so it moves to a live charger that has appeared. A dock that can
+ *  {@link #IDLE_RETRY_TICKS} of waiting there, so it moves to a live charger that has appeared, provided it has
+ *  the charge to fly there ({@link #IDLE_LEAVE_POWER}). A dock that can
  *  neither charge nor be waited on (an RF station closed by config) ends the recharge as a failure, unless the
  *  battery has already reached the threshold. */
 public class AIRobotRecharge extends AIRobot implements StationOutcome {
@@ -35,7 +36,15 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
         robot.releaseResources();
         robot.setDeltaMovement(Vec3.ZERO);
 
-        searchForLiveCharger();
+        if (!mustStayOnIdleCharger(robot.getDockingStation())) {
+            searchForLiveCharger();
+        }
+    }
+
+    /** Whether the robot sits on an idle charger with too little charge to fly anywhere else: update() then
+     *  waits there without a search. */
+    private boolean mustStayOnIdleCharger(DockingStation dock) {
+        return dock != null && dock.isIdleCharger() && robot.getPower() < IDLE_LEAVE_POWER;
     }
 
     /** The stations a robot can charge at. */
@@ -47,6 +56,12 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
     /** Ticks waited on an idle charger before the live search is tried again, so a live charger that appears is
      *  moved to without running the search every tick. */
     static final int IDLE_RETRY_TICKS = 200;
+
+    /** The least charge a robot waiting on an idle charger leaves it with. A flight undocks the robot and drains
+     *  it, and the main AI shuts a robot down for good the moment it is flat off a dock, so one with less than
+     *  this stays where the wait costs nothing. A quarter of the safety level pays for a long flight several
+     *  times over. */
+    static final long IDLE_LEAVE_POWER = IRobotAccess.SAFETY_POWER / 4;
 
     private boolean stationUnavailable;
 
@@ -73,7 +88,11 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
         // This only runs once no delegate holds the robot (AIRobot.cycle calls update() on an AI with no
         // delegate), so it cannot fire while a search-and-goto is still flying there.
         if (dock == null) {
-            // Not docked: en route, or left where a finished trip put it. Nothing to decide here.
+            // Every trip that ends well ends docked, so this is a robot whose station was taken from under it
+            // (removed: the registry undocks whoever sat on it). It is charging nowhere: fail, and let
+            // AIRobotMain search again, rather than hold it here for good.
+            setSuccess(false);
+            terminate();
             return;
         }
         if (dock.providesPower()) {
@@ -86,10 +105,13 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
             // fail the recharge and work on until the robot shuts down for good, but look for a live charger
             // that has appeared every IDLE_RETRY_TICKS. The retry leaves a docked robot docked: a search that
             // fails does not move it, and the idle fallback that follows picks the station it sits on at once
-            // (AIRobotSearchStation), so the wait is uninterrupted.
+            // (AIRobotSearchStation), so the wait is uninterrupted. A retry that finds one undocks the robot to
+            // fly there, so it is made only with the charge for the flight (IDLE_LEAVE_POWER).
             if (++idleWaitTicks >= IDLE_RETRY_TICKS) {
                 idleWaitTicks = 0;
-                searchForLiveCharger();
+                if (!mustStayOnIdleCharger(dock)) {
+                    searchForLiveCharger();
+                }
             }
             return;
         }
@@ -117,10 +139,13 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
                     // reason to work on and die (#264). A robot already docked on one is picked at once, so this
                     // fallback leaves it exactly where it is.
                     idleSearch = true;
+                    // Kept across the idle search: a live charger that exists but was busy or out of reach is
+                    // still the reason, should the idle search find nothing either.
+                    stationUnavailable = StationOutcome.unavailable(ai);
                     startDelegateAI(new AIRobotSearchAndGotoStation(robot, IDLE, null, true));
                     return;
                 }
-                stationUnavailable = StationOutcome.unavailable(ai);
+                stationUnavailable |= StationOutcome.unavailable(ai);
                 setSuccess(false);
                 terminate();
             }

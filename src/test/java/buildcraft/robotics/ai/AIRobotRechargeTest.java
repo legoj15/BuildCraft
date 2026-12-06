@@ -32,11 +32,26 @@ public class AIRobotRechargeTest {
     @Test
     public void doesNotTerminateBelowTheThreshold() {
         robot.getBattery().setStored(IRobotAccess.MAX_POWER / 2); // safely below the headroom line
+        robot.setDockingStation(new ChargingStationStub());
         TrackedRecharge recharge = new TrackedRecharge(robot);
 
         recharge.update();
 
         Assertions.assertFalse(recharge.ended, "a half-charged robot keeps charging");
+    }
+
+    /** A robot whose station was taken from under it (the station removed: the registry undocks whoever sat on it)
+     *  is charging nowhere. The recharge ends as a failure, so the main AI searches again; waiting on would hold
+     *  it idle in mid-air for good. */
+    @Test
+    public void aRobotLeftWithNoDockFailsTheRecharge() {
+        robot.getBattery().setStored(IRobotAccess.MAX_POWER / 2);
+        TrackedRecharge recharge = new TrackedRecharge(robot);
+
+        recharge.update();
+
+        Assertions.assertTrue(recharge.ended, "no dock and no flight under way: nothing to wait for");
+        Assertions.assertFalse(recharge.success());
     }
 
     @Test
@@ -47,6 +62,7 @@ public class AIRobotRechargeTest {
         // behaviourally (the two tests above only bound it to (MAX_POWER/2, MAX_POWER]).
         long threshold = IRobotAccess.MAX_POWER - IRobotAccess.MAX_POWER / 200;
 
+        robot.setDockingStation(new ChargingStationStub());
         robot.getBattery().setStored(threshold - 1);
         TrackedRecharge justBelow = new TrackedRecharge(robot);
         justBelow.update();

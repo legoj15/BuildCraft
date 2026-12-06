@@ -119,12 +119,10 @@ public class AIRobotMainTest {
         AIRobotMain main = new AIRobotMain(robot);
         main.preempt(null);
 
-        // Shutdown is skipped because the station is an idle charger; the recharge branch wins instead (and
-        // fails here only because the mock registry has nowhere to recharge from).
-        Assertions.assertNull(main.getDelegateAI(), "a flat robot docked on an idle charger is never shut down");
-        // The armed cooldown proves the recharge branch genuinely fired, not that nothing ran at all.
-        Assertions.assertEquals(120, rechargeCooldown(main),
-                "the recharge branch fired (and its failure armed the cooldown)");
+        // Shutdown is skipped because the station is an idle charger; the recharge branch wins instead, and the
+        // recharge stays on that dock: a flat robot has not the charge to fly anywhere else.
+        Assertions.assertTrue(main.getDelegateAI() instanceof AIRobotRecharge,
+                "a flat robot docked on an idle charger waits in a recharge, got " + main.getDelegateAI());
     }
 
     /** A low robot whose home's chunk is not loaded, once a recharge has failed, waits at no cost instead of going

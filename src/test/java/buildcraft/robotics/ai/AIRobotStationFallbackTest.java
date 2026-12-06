@@ -29,7 +29,7 @@ import buildcraft.robotics.entity.RobotSleepReason;
  *  powered station in reach; going to sleep likewise gave up when home was out of reach. Both now try the powered
  *  stations in order of distance until one flight succeeds.
  *
- *  <p>Every goto here fails at once: the registry resolves no station ({@code getStation} is null, so
+ *  <p>Every goto here but the idle-charger test's fails at once: the registry resolves no station ({@code getStation} is null, so
  *  {@link AIRobotGotoStation} ends unsuccessful in {@code start()}), and records each station asked for, so the
  *  order of the attempts is what is observed. */
 public class AIRobotStationFallbackTest {
@@ -101,6 +101,35 @@ public class AIRobotStationFallbackTest {
         Assertions.assertEquals(List.of(NEAR), asked, "the live search empty, the recharge heads for the idle charger");
         Assertions.assertNull(parent.ended, "and does not fail: it waits on the idle charger");
         Assertions.assertSame(recharge, parent.getDelegateAI(), "the recharge is still the running AI");
+        Assertions.assertSame(idle, robot.getDockingStation(), "and the robot is still docked on the idle charger");
+    }
+
+    /** A robot waiting on an idle charger leaves it for a live one only with the charge to fly there: a flight
+     *  undocks it and drains it, and a robot that runs flat off its dock is shut down for good. With less than
+     *  {@code AIRobotRecharge.IDLE_LEAVE_POWER} it stays where the wait costs nothing. */
+    @Test
+    public void aNearlyFlatRobotOnAnIdleChargerDoesNotSetOffForALiveOne() {
+        Station idle = new Station(HOME, false, true);
+        robot.setDockingStation(idle); // the registry still lists the two powered stations, neither reachable
+
+        robot.getBattery().setStored(AIRobotRecharge.IDLE_LEAVE_POWER - 1);
+        Parent parent = new Parent(robot);
+        AIRobotRecharge recharge = new AIRobotRecharge(robot);
+        parent.startDelegateAI(recharge);
+        for (int i = 0; i < AIRobotRecharge.IDLE_RETRY_TICKS + 1; i++) {
+            recharge.update();
+        }
+
+        Assertions.assertTrue(asked.isEmpty(), "too little charge to fly on: no live station is tried, got " + asked);
+        Assertions.assertNull(parent.ended, "and the recharge goes on waiting on the idle charger");
+        Assertions.assertSame(idle, robot.getDockingStation(), "docked where it was");
+
+        robot.getBattery().setStored(AIRobotRecharge.IDLE_LEAVE_POWER);
+        for (int i = 0; i < AIRobotRecharge.IDLE_RETRY_TICKS + 1; i++) {
+            recharge.update();
+        }
+
+        Assertions.assertTrue(asked.contains(NEAR), "with the charge to fly, the live stations are tried, got " + asked);
     }
 
     @Test

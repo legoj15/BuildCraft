@@ -347,6 +347,7 @@
     "buildcraft.robot.activity.using_item": "Использует предмет",
     "buildcraft.robot.activity.returning_home": "Возвращается домой",
     "buildcraft.robot.activity.returning_home.reason": "Возвращается домой: %s",
+    "buildcraft.robot.activity.waiting_for_power": "Ожидает питания",
     "buildcraft.robot.sleep_reason.no_tool": "нет инструмента",
     "buildcraft.robot.sleep_reason.no_seeds": "нет семян",
     "buildcraft.robot.sleep_reason.no_item": "нет предмета для использования",

@@ -19,6 +19,7 @@ import buildcraft.robotics.ai.AIRobotDisposeItems;
 import buildcraft.robotics.ai.AIRobotGotoBlock;
 import buildcraft.robotics.ai.AIRobotGotoSleep;
 import buildcraft.robotics.ai.AIRobotMain;
+import buildcraft.robotics.ai.AIRobotRecharge;
 import buildcraft.robotics.ai.AIRobotSearchBlock;
 import buildcraft.robotics.ai.AIRobotShutdown;
 import buildcraft.robotics.ai.AIRobotSleep;
@@ -88,6 +89,39 @@ public class RobotStatusTest extends VanillaSetupBaseTester {
 
         // The same AI as an ordinary delegate (not the tracked override) is not a gate order.
         Assertions.assertEquals(RobotActivity.WORKING, activity(chain(new AIRobot(robot))));
+    }
+
+    /** A recharge the controller runs takes the whole robot over too, and a wait on a switched-off charger says
+     *  so rather than claiming a charge is arriving. The stubs cannot drive a real recharge's update() against
+     *  a dock (that needs the world), so the waiting flag is overridden where the scenario needs it; the real
+     *  AI maintains it in update(). */
+    @Test
+    public void aRechargeWaitingOnAnIdleChargerDiffersFromOneThatIsCharging() {
+        AIRobotRecharge waiting = new AIRobotRecharge(robot) {
+            @Override
+            public void start() {}
+
+            @Override
+            public boolean isWaitingOnIdleCharger() {
+                return true;
+            }
+        };
+        Assertions.assertEquals(RobotActivity.WAITING_FOR_POWER, activity(chain(waiting)),
+                "a recharge parked on a switched-off charger is waiting for power, not charging");
+
+        AIRobotRecharge charging = new AIRobotRecharge(robot) {
+            @Override
+            public void start() {}
+        };
+        Assertions.assertEquals(RobotActivity.CHARGING, activity(chain(charging)),
+                "a recharge at a live charger is charging");
+
+        AIRobotGotoBlock retryFlight = new AIRobotGotoBlock(robot) {
+            @Override
+            public void start() {}
+        };
+        Assertions.assertEquals(RobotActivity.CHARGING, activity(chain(waiting, retryFlight)),
+                "a waiting recharge flying a retry to a live charger reads as charging again");
     }
 
     @Test

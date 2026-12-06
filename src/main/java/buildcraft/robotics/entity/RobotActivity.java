@@ -51,7 +51,10 @@ public enum RobotActivity {
     USING_ITEM,
     /** Flying home (or to the nearest powered station it can reach) to sleep there; the reason says why. The robot is
      *  still awake, as its synced sleeping flag says, so the label does not yet say "Sleeping". */
-    RETURNING_HOME;
+    RETURNING_HOME,
+    /** Docked on a switched-off charger with no live one around that is worth the charge the trip would cost:
+     *  holding position until the pipe comes back on or a nearer live charger appears. */
+    WAITING_FOR_POWER;
 
     private static final RobotActivity[] VALUES = values();
 

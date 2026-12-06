@@ -36,8 +36,11 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
         robot.releaseResources();
         robot.setDeltaMovement(Vec3.ZERO);
 
-        if (!mustStayOnIdleCharger(robot.getDockingStation())) {
-            searchForLiveCharger();
+        DockingStation dock = robot.getDockingStation();
+        if (!mustStayOnIdleCharger(dock)) {
+            // A robot already on an idle charger (a recharge begun again after a load) is as safe there as one
+            // at a retry, and looks no further than the nearest live charger either.
+            searchForLiveCharger(dock == null || !dock.isIdleCharger());
         }
     }
 
@@ -64,10 +67,10 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
      *  way, and a path search that finds nothing up to 300 MJ. Half the safety level (1,000 MJ) covers one such
      *  trip out and back with a failed search, with about 20 blocks each way to spare for a route that winds
      *  (the reach limits a path's weight, not its length), and a robot that spent it is under the floor and
-     *  does not set off again. A longer winding route, a flight given up part of the way (which has paid
-     *  for the search that found the way out and pays for one back, a few MJ each in open air), or several
-     *  unreachable live chargers in a row can still cost more: that is the risk every low robot's recharge
-     *  flight runs, not one of the idle wait. */
+     *  does not set off again; a retry tries the nearest live charger only, so one retry is one trip. A longer
+     *  winding route, or a flight given up part of the way (which has paid for the search that found the way
+     *  out and pays for one back, a few MJ each in open air), can still cost more: that is the risk every low
+     *  robot's recharge flight runs. */
     static final long IDLE_LEAVE_POWER = IRobotAccess.SAFETY_POWER / 2;
 
     private boolean stationUnavailable;
@@ -119,7 +122,9 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
             if (++idleWaitTicks >= IDLE_RETRY_TICKS) {
                 idleWaitTicks = 0;
                 if (!mustStayOnIdleCharger(dock)) {
-                    searchForLiveCharger();
+                    // The nearest live charger only: the floor pays for one failed trip, and a tour of every
+                    // live charger the robot cannot reach would run it flat off its dock.
+                    searchForLiveCharger(false);
                 }
             }
             return;
@@ -133,10 +138,11 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
 
     /** Sends the robot to the nearest live charger, and on a failed flight to the next-nearest one (not 7.1.x's
      *  nearest only: a goto is capped at ~96 blocks, so a robot that wandered further than that from the nearest
-     *  one would shut down with another in reach). */
-    private void searchForLiveCharger() {
+     *  one would shut down with another in reach). A robot that leaves an idle charger to look is safe where
+     *  it is, so it tries the nearest only ({@code tryEveryStation} false). */
+    private void searchForLiveCharger(boolean tryEveryStation) {
         idleSearch = false;
-        startDelegateAI(new AIRobotSearchAndGotoStation(robot, POWERED, null, true));
+        startDelegateAI(new AIRobotSearchAndGotoStation(robot, POWERED, null, tryEveryStation));
     }
 
     @Override

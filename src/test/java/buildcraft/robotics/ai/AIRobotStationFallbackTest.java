@@ -107,11 +107,29 @@ public class AIRobotStationFallbackTest {
     /** A robot waiting on an idle charger leaves it for a live one only with charge to spare: a flight
      *  undocks it and drains it, and a robot that runs flat off its dock is shut down for good. With less than
      *  {@code AIRobotRecharge.IDLE_LEAVE_POWER} it stays where the wait costs nothing, both when the recharge
-     *  starts and at each retry. */
+     *  starts and at each retry. With it, a retry tries the nearest live charger and no other: the floor pays for
+     *  one failed trip, and a tour of every live charger the robot cannot reach would run it flat off its dock.
+     *  A retry that fails leaves the recharge waiting on the idle charger. */
     @Test
     public void aNearlyFlatRobotOnAnIdleChargerDoesNotSetOffForALiveOne() {
         Station idle = new Station(HOME, false, true);
-        robot.setDockingStation(idle); // the registry still lists the two powered stations, neither reachable
+        robot.setDockingStation(idle);
+        // The two powered stations stay listed and unreachable; the idle one resolves, as a real one would.
+        robot.setRegistry(new MockRobotAccess.InertRobotRegistry() {
+            @Override
+            public Collection<DockingStation> getStations() {
+                return List.of(stations.get(0), stations.get(1), idle);
+            }
+
+            @Override
+            public DockingStation getStation(BlockPos pos, Direction side) {
+                if (idle.getPos().equals(pos) && idle.side() == side) {
+                    return idle;
+                }
+                asked.add(pos);
+                return null;
+            }
+        });
 
         robot.getBattery().setStored(AIRobotRecharge.IDLE_LEAVE_POWER - 1);
         Parent parent = new Parent(robot);
@@ -130,7 +148,9 @@ public class AIRobotStationFallbackTest {
             recharge.update();
         }
 
-        Assertions.assertTrue(asked.contains(NEAR), "with the charge to fly, the live stations are tried, got " + asked);
+        Assertions.assertEquals(List.of(NEAR), asked, "with charge to spare, the nearest live station is tried, alone");
+        Assertions.assertNull(parent.ended, "and the failed retry leaves the recharge waiting");
+        Assertions.assertSame(idle, robot.getDockingStation(), "on the idle charger it never left");
     }
 
     @Test

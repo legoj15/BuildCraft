@@ -71,6 +71,38 @@ public class AIRobotStationFallbackTest {
         Assertions.assertFalse(recharge.success());
     }
 
+    /** No powered station anywhere and one idle charger (#264): the recharge heads for the idle charger and
+     *  does not fail. A switched-off charger is somewhere to wait, never a reason to work on and die. The robot
+     *  starts docked on it, as one that was charging there when the limiter was switched off is; that is also
+     *  what makes the fallback pick it without a flight (AIRobotSearchStation takes the dock at once), so this
+     *  registry resolves the station the way a real one would. */
+    @Test
+    public void rechargeFallsBackToTheIdleChargerWhenNoPoweredStationExists() {
+        robot.getBattery().setStored(IRobotAccess.MAX_POWER / 2); // below the headroom line
+        Station idle = new Station(NEAR, false, true);
+        robot.setDockingStation(idle);
+        robot.setRegistry(new MockRobotAccess.InertRobotRegistry() {
+            @Override
+            public Collection<DockingStation> getStations() {
+                return List.of(idle);
+            }
+
+            @Override
+            public DockingStation getStation(BlockPos pos, Direction side) {
+                asked.add(pos);
+                return idle.getPos().equals(pos) && idle.side() == side ? idle : null;
+            }
+        });
+        Parent parent = new Parent(robot);
+        AIRobotRecharge recharge = new AIRobotRecharge(robot);
+
+        parent.startDelegateAI(recharge);
+
+        Assertions.assertEquals(List.of(NEAR), asked, "the live search empty, the recharge heads for the idle charger");
+        Assertions.assertNull(parent.ended, "and does not fail: it waits on the idle charger");
+        Assertions.assertSame(recharge, parent.getDelegateAI(), "the recharge is still the running AI");
+    }
+
     @Test
     public void goingToSleepFallsBackToThePoweredStationsWhenHomeCannotBeReached() {
         robot.setLinkedStation(new Station(HOME, false));
@@ -96,15 +128,26 @@ public class AIRobotStationFallbackTest {
 
     private static final class Station extends DockingStation {
         private final boolean powered;
+        private final boolean idle;
 
         Station(BlockPos pos, boolean powered) {
+            this(pos, powered, false);
+        }
+
+        Station(BlockPos pos, boolean powered, boolean idle) {
             super(pos, Direction.UP);
             this.powered = powered;
+            this.idle = idle;
         }
 
         @Override
         public boolean providesPower() {
             return powered;
+        }
+
+        @Override
+        public boolean isIdleCharger() {
+            return idle;
         }
 
         @Override

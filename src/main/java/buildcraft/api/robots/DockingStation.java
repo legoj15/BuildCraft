@@ -308,6 +308,13 @@ public abstract class DockingStation {
         return false;
     }
 
+    /** True for a station that charges but hands nothing on for now because its pipe is switched off (a limiter at
+     *  its off level). Such a station does not {@link #providesPower()}, and a robot with no other charger waits
+     *  on it rather than work on until it shuts down. */
+    public boolean isIdleCharger() {
+        return false;
+    }
+
     public IRequestProvider getRequestProvider() {
         return null;
     }

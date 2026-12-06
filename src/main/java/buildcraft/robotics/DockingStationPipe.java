@@ -400,14 +400,31 @@ public class DockingStationPipe extends DockingStation implements IRequestProvid
      *  searches for and what {@code AIRobotMain} consults before shutting a docked robot down, so an RF station
      *  must say yes exactly when it can really deliver: when {@link #acceptsForgeEnergy()} does and the pipe is
      *  not switched off. A limiter pipe at its off level is not a charger in either unit: it moves no power
-     *  (#261), so a station on one would hold a robot waiting there (#264). That check is made here and only
-     *  here, so this must not be reduced to the flow type or to {@code acceptsForgeEnergy()}. */
+     *  (#261). A robot with no live charger waits on such a station ({@link #isIdleCharger()}) instead of
+     *  working itself flat, and charges the moment the pipe comes back on. The switched-off check is made here
+     *  and only here, so this must not be reduced to the flow type or to {@code acceptsForgeEnergy()}. */
     @Override
     public boolean providesPower() {
         IPipeHolder h = getHolder();
-        if (isHostFlowSwitchedOff(h)) {
-            return false;
-        }
+        return isChargerWhenOn(h) && !isHostFlowSwitchedOff(h);
+    }
+
+    /** True exactly when this station would be a charger but its host flow is switched off (a limiter at its off
+     *  level): it hands nothing on now ({@link #providesPower()} is false) but resumes the moment the pipe does,
+     *  so a robot with no live charger waits on it rather than working on until it shuts down for good (#264).
+     *  False for a station that is no charger at all (an item pipe, or an RF station closed by config): waiting
+     *  on one of those would be waiting for nothing. */
+    @Override
+    public boolean isIdleCharger() {
+        IPipeHolder h = getHolder();
+        return isChargerWhenOn(h) && isHostFlowSwitchedOff(h);
+    }
+
+    /** The charger condition of {@link #providesPower()} and {@link #isIdleCharger()} with the switched-off check
+     *  taken out: the pipe carries a power flow the station can hand to a docked robot, MJ kinesis directly or RF
+     *  kinesis through {@link #acceptsForgeEnergy()}. Written once, so a live charger and an idle one are the same
+     *  station apart from the switch. */
+    private boolean isChargerWhenOn(@Nullable IPipeHolder h) {
         boolean mjKinesis = h != null && h.getPipe() != null && h.getPipe().getFlow() instanceof IFlowPower;
         return mjKinesis || acceptsForgeEnergy();
     }

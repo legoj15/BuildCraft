@@ -212,9 +212,11 @@ public class RobotBreakBlockUpdateTester {
 
         EntityArenaUtil.tickUntil(helper, EntityArenaUtil.CELL_READY_TICKS + CHOP_WORK_TICKS,
                 EntityArenaUtil.whenCellTicking(helper, EntityArenaUtil.CELL_READY_TICKS, CHOP_WORK_TICKS,
-                        () -> level.getBlockState(logBottom).isAir()
-                                && level.getBlockState(logMid).isAir()
-                                && level.getBlockState(logTop).isAir()),
+                        // No log, not air: the same gate as the canopy test (#263). A vine grown into a vacated cell
+                        // here hangs on a log and goes with it, so this one could only be held up, never stalled.
+                        () -> !level.getBlockState(logBottom).is(BlockTags.LOGS)
+                                && !level.getBlockState(logMid).is(BlockTags.LOGS)
+                                && !level.getBlockState(logTop).is(BlockTags.LOGS)),
                 () -> {
                     StringBuilder remaining = null;
                     for (BlockPos vine : vines) {

@@ -107,6 +107,26 @@ public class AIRobotMainTest {
                 "the recharge branch fired (and its failure armed the cooldown)");
     }
 
+    /** The twin of the test above for a switched-off charger (#264): a flat robot docked on an idle charger (a
+     *  limiter at its off level) is not shut down either. It waits there at no cost and the recharge branch takes
+     *  over instead (and fails here only because the mock registry has nowhere to charge from), so the robot is
+     *  still there, still asking its pipe for power, when the pipe comes back on. */
+    @Test
+    public void flatPowerOnAnIdleChargerWaitsInsteadOfShuttingDown() {
+        robot.getBattery().setStored(0);
+        robot.setDockingStation(new IdlePowerStationStub());
+
+        AIRobotMain main = new AIRobotMain(robot);
+        main.preempt(null);
+
+        // Shutdown is skipped because the station is an idle charger; the recharge branch wins instead (and
+        // fails here only because the mock registry has nowhere to recharge from).
+        Assertions.assertNull(main.getDelegateAI(), "a flat robot docked on an idle charger is never shut down");
+        // The armed cooldown proves the recharge branch genuinely fired, not that nothing ran at all.
+        Assertions.assertEquals(120, rechargeCooldown(main),
+                "the recharge branch fired (and its failure armed the cooldown)");
+    }
+
     /** A low robot whose home's chunk is not loaded, once a recharge has failed, waits at no cost instead of going
      *  back to its board (which ran it flat and shut it down in the field). It keeps retrying the recharge on the
      *  back-off while it waits, retries at once when the home is back, and works as before from then on. */
@@ -443,6 +463,20 @@ public class AIRobotMainTest {
 
         @Override
         public boolean providesPower() {
+            return true;
+        }
+    }
+
+    /** A charging station whose pipe is switched off: no power for now, but a charger a flat robot waits on
+     *  rather than shuts down. */
+    private static class IdlePowerStationStub extends PowerStationStub {
+        @Override
+        public boolean providesPower() {
+            return false;
+        }
+
+        @Override
+        public boolean isIdleCharger() {
             return true;
         }
     }

@@ -19,7 +19,6 @@ import buildcraft.robotics.ai.AIRobotDisposeItems;
 import buildcraft.robotics.ai.AIRobotFetchAndEquipItemStack;
 import buildcraft.robotics.ai.AIRobotFetchItem;
 import buildcraft.robotics.ai.AIRobotGoto;
-import buildcraft.robotics.ai.AIRobotGotoBlock;
 import buildcraft.robotics.ai.AIRobotGotoSleep;
 import buildcraft.robotics.ai.AIRobotGotoStation;
 import buildcraft.robotics.ai.AIRobotGotoStationAndLoad;
@@ -182,10 +181,10 @@ public record RobotStatus(RobotActivity activity, @Nullable RobotSleepReason sle
     }
 
     /** Whether a flight runs anywhere below {@code ai}: the search-and-goto a recharge's retry starts flies
-     *  through an {@code AIRobotGotoBlock} like every recharge flight. */
+     *  through {@code AIRobotGoto}s (a path flight, then a straight last leg) like every recharge flight. */
     private static boolean flyingBelow(AIRobot ai) {
         for (AIRobot below = ai.getDelegateAI(); below != null; below = below.getDelegateAI()) {
-            if (below instanceof AIRobotGotoBlock) {
+            if (below instanceof AIRobotGoto) {
                 return true;
             }
         }

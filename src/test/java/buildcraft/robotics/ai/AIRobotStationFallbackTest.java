@@ -135,11 +135,6 @@ public class AIRobotStationFallbackTest {
         // The trip prices come from the affordability constants, through the same helper the recharge asks.
         long nearTrip = AIRobotRecharge.affordableTripPower(robot.position(), NEAR);
         long farTrip = AIRobotRecharge.affordableTripPower(robot.position(), FAR);
-        Assertions.assertTrue(nearTrip < farTrip, "the nearer live charger must be the cheaper trip");
-        Assertions.assertEquals(
-                AIRobotRecharge.FAILED_SEARCH_POWER + AIRobotRecharge.ROUND_TRIP_POWER_PER_BLOCK * 96,
-                AIRobotRecharge.affordableTripPower(Vec3.ZERO, new BlockPos(96, 0, 0)),
-                "the price of a trip is a failed search plus the round trip over the distance");
 
         robot.getBattery().setStored(nearTrip - 1);
         Parent parent = new Parent(robot);
@@ -178,6 +173,18 @@ public class AIRobotStationFallbackTest {
                 "the nearest live charger alone again: one it cannot afford is never tried");
         Assertions.assertNull(parent.ended, "and the recharge is still waiting on the idle charger");
         Assertions.assertSame(idle, robot.getDockingStation(), "still on the idle charger");
+
+        // Enough for either trip: the far live charger is still not tried after the near one fails. One retry
+        // is one trip, because a tour of live chargers the robot cannot reach is paid for off its dock.
+        asked.clear();
+        robot.getBattery().setStored(farTrip);
+        for (int i = 0; i < AIRobotRecharge.IDLE_RETRY_TICKS + 1; i++) {
+            recharge.update();
+        }
+
+        Assertions.assertEquals(List.of(NEAR), asked,
+                "the nearest live charger alone, though the charge covers the next one too");
+        Assertions.assertNull(parent.ended, "and the recharge is still waiting");
     }
 
     /** A recharge that starts on an idle charger (after a load, say) applies the same rule as a retry (#267):

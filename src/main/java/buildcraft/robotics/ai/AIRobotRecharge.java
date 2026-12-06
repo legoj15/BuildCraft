@@ -81,7 +81,7 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
     /** Whether the robot last sat docked on an idle charger this recharge is waiting out (#266), as the goggles
      *  label tells a wait from a charge. Maintained by update() from the dock the robot sits on, because the
      *  status deriver must stay pure and a station's {@code isIdleCharger()} resolves its pipe, which is a side
-     *  effect. Not saved; update() sets it again within a tick of a load. */
+     *  effect. Not saved: a recharge is never read back from a save. */
     private boolean waitingOnIdleCharger;
 
     /** Ticks spent waiting on an idle charger since the last live search. */

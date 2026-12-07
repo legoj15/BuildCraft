@@ -86,6 +86,8 @@ public interface IRobotRegistry {
 
     void registerStation(DockingStation station);
 
+    /** Removes {@code station} only when it is the one registered at its position and side: a station object kept
+     *  across its removal is ignored once another stands in its place. */
     void removeStation(DockingStation station);
 
     void take(DockingStation station, long robotId);

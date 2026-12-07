@@ -189,6 +189,41 @@ public class AIRobotStationFallbackTest {
         Assertions.assertNull(parent.ended, "and the recharge is still waiting");
     }
 
+    /** A live charger past the reach of a flight is not set off for, whatever the charge: the flight would undock
+     *  the robot, fail at once and dock it again, giving up its dock for nothing. */
+    @Test
+    public void aRobotOnAnIdleChargerDoesNotSetOffForALiveChargerPastAFlightsReach() {
+        Station idle = new Station(HOME, false, true);
+        BlockPos beyond = new BlockPos(AIRobotGotoBlock.FLIGHT_REACH + 20, 64, 0);
+        Station outOfReach = new Station(beyond, true);
+        robot.setDockingStation(idle);
+        robot.setRegistry(new MockRobotAccess.InertRobotRegistry() {
+            @Override
+            public Collection<DockingStation> getStations() {
+                return List.of(outOfReach, idle);
+            }
+
+            @Override
+            public DockingStation getStation(BlockPos pos, Direction side) {
+                if (idle.getPos().equals(pos) && idle.side() == side) {
+                    return idle;
+                }
+                asked.add(pos);
+                return null;
+            }
+        });
+        robot.getBattery().setStored(AIRobotRecharge.affordableTripPower(robot.position(), beyond));
+        Parent parent = new Parent(robot);
+        AIRobotRecharge recharge = new AIRobotRecharge(robot);
+        parent.startDelegateAI(recharge);
+        for (int i = 0; i < AIRobotRecharge.IDLE_RETRY_TICKS + 1; i++) {
+            recharge.update();
+        }
+
+        Assertions.assertTrue(asked.isEmpty(), "a charger no flight can reach is not tried, got " + asked);
+        Assertions.assertNull(parent.ended, "and the recharge goes on waiting");
+    }
+
     /** A recharge that starts on an idle charger (after a load, say) applies the same rule as a retry (#267):
      *  it looks no further than the nearest live charger, and sets off only when the charge covers the trip. */
     @Test

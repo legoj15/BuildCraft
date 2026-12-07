@@ -508,6 +508,8 @@ public class ReloadedJobReservationTester {
             LiveStation old = new LiveStation(pos, Direction.UP);
             old.world = helper.getLevel();
             r.registry.registerStation(old);
+            // A no-op once the body has removed it: removal is by object.
+            r.cleanup.add(() -> r.registry.removeStation(old));
 
             JobClaim<StationIndex> visit = JobClaim.station(r.robotA, JobClaim.OnReload.RECLAIM);
             helper.assertTrue(visit.claim(new StationIndex(old)) && old.robotIdTaking() == r.robotA.getRobotId(),
@@ -544,6 +546,7 @@ public class ReloadedJobReservationTester {
         AIRobotGotoStation flight = new AIRobotGotoStation(r.robotA, old);
         r.cleanup.add(flight::abortDelegateAI);
         r.cleanup.add(r.robotA::undock);
+        r.cleanup.add(() -> r.registry.removeStation(old));
         r.cleanup.add(() -> r.registry.removeStation(replacement));
         flight.start();
         helper.assertTrue(old.robotIdTaking() == r.robotA.getRobotId(),

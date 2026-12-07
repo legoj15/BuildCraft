@@ -90,6 +90,9 @@ public interface IRobotRegistry {
 
     void take(DockingStation station, long robotId);
 
+    /** Drops {@code station} from the stations recorded as taken by {@code robotId}. Honoured only when no other
+     *  station is registered at its position and side: a station object kept across its removal gives nothing back
+     *  once another stands in its place, since the record there is then that station's claim. */
     void release(DockingStation station, long robotId);
 
     void writeToNbt(CompoundTag nbt);

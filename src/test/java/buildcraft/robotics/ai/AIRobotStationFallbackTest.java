@@ -135,6 +135,8 @@ public class AIRobotStationFallbackTest {
         // The trip prices come from the affordability constants, through the same helper the recharge asks.
         long nearTrip = AIRobotRecharge.affordableTripPower(robot.position(), NEAR);
         long farTrip = AIRobotRecharge.affordableTripPower(robot.position(), FAR);
+        Assertions.assertTrue(nearTrip < farTrip,
+                "the farther charger is the dearer trip, or the steps below show nothing");
 
         robot.getBattery().setStored(nearTrip - 1);
         Parent parent = new Parent(robot);

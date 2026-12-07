@@ -23,6 +23,7 @@ import buildcraft.robotics.ai.AIRobotRecharge;
 import buildcraft.robotics.ai.AIRobotSearchBlock;
 import buildcraft.robotics.ai.AIRobotShutdown;
 import buildcraft.robotics.ai.AIRobotSleep;
+import buildcraft.robotics.ai.AIRobotStraightMoveTo;
 import buildcraft.robotics.ai.AIRobotWaitForHome;
 import buildcraft.robotics.ai.MockRobotAccess;
 import buildcraft.robotics.boards.BoardRobotCarrier;
@@ -122,6 +123,13 @@ public class RobotStatusTest extends VanillaSetupBaseTester {
         };
         Assertions.assertEquals(RobotActivity.CHARGING, activity(chain(waiting, retryFlight)),
                 "a waiting recharge flying a retry to a live charger reads as charging again");
+
+        AIRobotStraightMoveTo lastLeg = new AIRobotStraightMoveTo(robot) {
+            @Override
+            public void start() {}
+        };
+        Assertions.assertEquals(RobotActivity.CHARGING, activity(chain(waiting, lastLeg)),
+                "and on the straight last leg onto that charger too");
     }
 
     @Test

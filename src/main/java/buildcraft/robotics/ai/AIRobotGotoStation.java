@@ -173,9 +173,22 @@ public class AIRobotGotoStation extends AIRobot {
                 terminate();
                 return;
             }
+            if (station.robotIdTaking() != robot.getRobotId()) {
+                // The station is resolved by (pos, side), so this can be one registered mid-flight in place of the
+                // one the goto reserved (removing that one dropped the robot's claim with it), or the claim was
+                // released by force. Docking needs a claim on THIS station: without one it stays free for a second
+                // robot to reserve and dock at too (#270). The latch lets go of what it took and takes the station
+                // that stands here now; when another robot holds it the goto fails.
+                visit.release();
+                if (!claim()) {
+                    setSuccess(false);
+                    terminate();
+                    return;
+                }
+            }
             if (takeAsMain && !JobClaim.promoteToHome(visit, station)) {
-                // The claim was lost under the flight (another robot cannot take a held station, so only a forced
-                // release gets here): docking beside whoever holds it now is not this goto's to do.
+                // Unreachable while the claim above holds; kept so a home is never promoted on a station the robot
+                // does not hold.
                 setSuccess(false);
                 terminate();
                 return;

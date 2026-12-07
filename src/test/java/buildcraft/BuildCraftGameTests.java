@@ -1462,6 +1462,8 @@ public class BuildCraftGameTests {
         reg.accept("buildcraftunofficial:robot_delivery_recharge_abort_retakes_free_order", () -> buildcraft.robotics.boards.ReloadedJobReservationTester::deliveryAbortedByARechargeRetakesAFreeOrder);
         reg.accept("buildcraftunofficial:robot_delivery_ended_docked_keeps_dock", () -> buildcraft.robotics.boards.ReloadedJobReservationTester::deliveryEndedWhileDockedKeepsTheDock);
         reg.accept("buildcraftunofficial:robot_station_latch_spares_replaced_station", () -> buildcraft.robotics.boards.ReloadedJobReservationTester::stationLatchSparesAStationRegisteredInItsPlace);
+        reg.accept("buildcraftunofficial:robot_goto_station_claims_replaced_station", () -> buildcraft.robotics.boards.ReloadedJobReservationTester::gotoStationClaimsAStationRegisteredInItsPlace);
+        reg.accept("buildcraftunofficial:robot_registry_stale_station_removal_spares_replacement", () -> buildcraft.robotics.boards.ReloadedJobReservationTester::staleStationRemovalSparesAStationRegisteredInItsPlace);
         reg.accept("buildcraftunofficial:robot_reloaded_goto_station_yields_taken_station", () -> buildcraft.robotics.boards.ReloadedJobReservationTester::reloadedGotoStationYieldsAStationAnotherRobotTook);
         reg.accept("buildcraftunofficial:robot_reloaded_goto_station_reclaims_free_station", () -> buildcraft.robotics.boards.ReloadedJobReservationTester::reloadedGotoStationReclaimsAFreeStation);
         reg.accept("buildcraftunofficial:robot_registry_kill_after_unload_frees_stations", () -> buildcraft.robotics.RobotRegistryLiveTester::killRobotAfterAnUnloadFreesItsStations);

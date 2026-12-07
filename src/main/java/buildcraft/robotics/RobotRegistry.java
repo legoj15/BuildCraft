@@ -579,7 +579,10 @@ public class RobotRegistry extends SavedData implements IRobotRegistry, LegacySa
         setDirty();
 
         StationIndex index = new StationIndex(station);
-        if (stations.containsKey(index)) {
+        // By object, not only by (pos, side): a caller that kept a station across its removal hands back a stale
+        // object, and the station registered at the same spot since is not that caller's to take out. Its holder
+        // would be left with a claim on a station the registry no longer knows (#271, as release below).
+        if (stations.get(index) == station) {
             // Captured up front: undock() RELEASES a non-main station, after which robotTaking() is null and
             // robotIdTaking() is the sentinel — re-reading either below NPE'd (a robot docked at a station it
             // was only visiting made every removal of that station throw) and skipped the index cleanup.

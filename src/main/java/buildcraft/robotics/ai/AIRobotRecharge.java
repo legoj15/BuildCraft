@@ -164,9 +164,11 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
     }
 
     /** Whether the robot's charge covers a trip to {@code station}: a path search that finds nothing, the flight
-     *  out, and the flight back to the idle charger it leaves. */
+     *  out, and the flight back to the idle charger it leaves. A station past the reach of a flight is no trip at
+     *  all: that flight undocks the robot, fails at once and leaves the idle fallback to dock it again. */
     private boolean canAffordTripTo(DockingStation station) {
-        return robot.getPower() >= affordableTripPower(robot.position(), station.getPos());
+        return AIRobotGotoBlock.withinFlightReach(robot.blockPosition(), station.getPos())
+                && robot.getPower() >= affordableTripPower(robot.position(), station.getPos());
     }
 
     /** The least charge a trip from {@code from} to a charger at {@code to} is made on: {@link

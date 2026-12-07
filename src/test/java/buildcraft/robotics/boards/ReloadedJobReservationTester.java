@@ -40,6 +40,7 @@ import buildcraft.robotics.ai.AIRobotPlant;
 import buildcraft.robotics.ai.AIRobotPumpBlock;
 import buildcraft.robotics.ai.AIRobotRecharge;
 import buildcraft.robotics.ai.AIRobotSearchAndGotoBlock;
+import buildcraft.robotics.ai.AIRobotStraightMoveTo;
 import buildcraft.robotics.ai.AIRobotUseToolOnBlock;
 import buildcraft.robotics.entity.EntityRobot;
 
@@ -507,7 +508,7 @@ public class ReloadedJobReservationTester {
             LiveStation old = new LiveStation(pos, Direction.UP);
             old.world = helper.getLevel();
             r.registry.registerStation(old);
-            // Removal is by (pos, side), so this one cleanup takes away whichever station stands there at the end.
+            // A no-op once the body has removed it: removal is by object.
             r.cleanup.add(() -> r.registry.removeStation(old));
 
             JobClaim<StationIndex> visit = JobClaim.station(r.robotA, JobClaim.OnReload.RECLAIM);
@@ -518,6 +519,7 @@ public class ReloadedJobReservationTester {
             LiveStation replacement = new LiveStation(pos, Direction.UP);
             replacement.world = helper.getLevel();
             r.registry.registerStation(replacement);
+            r.cleanup.add(() -> r.registry.removeStation(replacement));
             helper.assertTrue(replacement.take(r.robotA), "precondition: robot A claimed the station put in its place");
 
             visit.release();
@@ -527,6 +529,99 @@ public class ReloadedJobReservationTester {
             r.registry.releaseResources(r.robotA);
             helper.assertFalse(replacement.isTaken(),
                     "...and the registry still knows of that claim: releasing robot A's resources frees the station");
+            helper.succeed();
+        }
+    }
+
+    /** Robot A's goto to a station it only visits, at the end of its last leg, with the station it reserved removed
+     *  mid-flight and another registered at the same spot. The goto resolves its station by (pos, side) on arrival,
+     *  so it finds the new one, on which robot A holds nothing. */
+    private static AIRobotGotoStation arriveAtAReplacedStation(Robots r, LiveStation replacement) {
+        GameTestHelper helper = r.helper;
+        LiveStation old = new LiveStation(replacement.getPos(), replacement.side());
+        old.world = helper.getLevel();
+        replacement.world = helper.getLevel();
+        r.registry.registerStation(old);
+
+        AIRobotGotoStation flight = new AIRobotGotoStation(r.robotA, old);
+        r.cleanup.add(flight::abortDelegateAI);
+        r.cleanup.add(r.robotA::undock);
+        r.cleanup.add(() -> r.registry.removeStation(old));
+        r.cleanup.add(() -> r.registry.removeStation(replacement));
+        flight.start();
+        helper.assertTrue(old.robotIdTaking() == r.robotA.getRobotId(),
+                "precondition: robot A reserved the station it flies to");
+
+        r.registry.removeStation(old);
+        r.registry.registerStation(replacement);
+        helper.assertFalse(replacement.isTaken(), "precondition: nobody holds the station put in its place");
+        return flight;
+    }
+
+    private static void endLastLeg(Robots r, AIRobotGotoStation flight, LiveStation station) {
+        Vec3 dock = Vec3.atCenterOf(station.getPos());
+        flight.delegateAIEnded(new AIRobotStraightMoveTo(r.robotA, dock.x, dock.y, dock.z));
+    }
+
+    /** A goto that arrives at a station registered mid-flight in place of the one it reserved must hold the station
+     *  it docks at: it docked on the new one with no claim there, leaving it free for a second robot to reserve and
+     *  dock at too (#270). A free one is claimed on arrival; one another robot took meanwhile fails the goto. */
+    public static void gotoStationClaimsAStationRegisteredInItsPlace(GameTestHelper helper) {
+        try (Robots r = new Robots(helper)) {
+            LiveStation replacement = new LiveStation(helper.absolutePos(STATION_REL), Direction.UP);
+            AIRobotGotoStation flight = arriveAtAReplacedStation(r, replacement);
+
+            endLastLeg(r, flight, replacement);
+
+            helper.assertTrue(flight.success() && r.robotA.getDockingStation() == replacement,
+                    "precondition: the goto docks robot A at the free station put in place of the one it reserved");
+            helper.assertTrue(replacement.robotIdTaking() == r.robotA.getRobotId(),
+                    "a robot docked at a station must hold it - holder id " + replacement.robotIdTaking());
+            helper.assertFalse(replacement.take(r.robotB), "...so a second robot cannot reserve it");
+            r.robotA.undock();
+            helper.assertFalse(replacement.isTaken(), "undocking frees it");
+        }
+        try (Robots r = new Robots(helper)) {
+            LiveStation replacement = new LiveStation(helper.absolutePos(STATION_REL), Direction.UP);
+            AIRobotGotoStation flight = arriveAtAReplacedStation(r, replacement);
+            helper.assertTrue(replacement.take(r.robotB), "robot B reserves the new station while A flies");
+
+            endLastLeg(r, flight, replacement);
+
+            helper.assertTrue(!flight.success() && r.robotA.getDockingStation() == null,
+                    "the goto must fail rather than dock robot A at a station another robot holds");
+            helper.assertTrue(replacement.robotIdTaking() == r.robotB.getRobotId(), "robot B still holds it");
+            replacement.release(r.robotB);
+        }
+        helper.succeed();
+    }
+
+    /** {@code removeStation} handed a station that was removed already, with another registered at the same spot
+     *  since: the registry is keyed by (pos, side), so it took the new station out and left its holder's claim
+     *  pointing at a station the registry no longer knew (#271). A station that is not the one registered is not
+     *  the registry's to remove. */
+    public static void staleStationRemovalSparesAStationRegisteredInItsPlace(GameTestHelper helper) {
+        try (Robots r = new Robots(helper)) {
+            BlockPos pos = helper.absolutePos(STATION_REL);
+            LiveStation old = new LiveStation(pos, Direction.UP);
+            old.world = helper.getLevel();
+            r.registry.registerStation(old);
+            r.registry.removeStation(old);
+            LiveStation replacement = new LiveStation(pos, Direction.UP);
+            replacement.world = helper.getLevel();
+            r.registry.registerStation(replacement);
+            r.cleanup.add(() -> r.registry.removeStation(replacement));
+            helper.assertTrue(replacement.take(r.robotA), "precondition: robot A claimed the station put in its place");
+
+            r.registry.removeStation(old);
+
+            helper.assertTrue(r.registry.getStation(pos, Direction.UP) == replacement,
+                    "removing a station that is gone already must leave the one registered in its place - got "
+                            + r.registry.getStation(pos, Direction.UP));
+            helper.assertTrue(replacement.robotIdTaking() == r.robotA.getRobotId(), "...with robot A's claim on it");
+            r.registry.releaseResources(r.robotA);
+            helper.assertFalse(replacement.isTaken(),
+                    "...which the registry still knows of: releasing robot A's resources frees the station");
             helper.succeed();
         }
     }

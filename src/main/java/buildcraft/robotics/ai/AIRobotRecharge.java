@@ -167,7 +167,9 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
      *  out, and the flight back to the idle charger it leaves. A station past the reach of a flight is no trip at
      *  all: that flight undocks the robot, fails at once and leaves the idle fallback to dock it again. */
     private boolean canAffordTripTo(DockingStation station) {
-        return AIRobotGotoBlock.withinFlightReach(robot.blockPosition(), station.getPos())
+        // Measured to the cell the flight is flown to, one out from the station's face.
+        BlockPos approach = AIRobotGotoStation.approachCell(station.getPos(), station.side(), false);
+        return AIRobotGotoBlock.withinFlightReach(robot.blockPosition(), approach)
                 && robot.getPower() >= affordableTripPower(robot.position(), station.getPos());
     }
 

@@ -847,7 +847,7 @@ public class RobotStationPluggableTester {
     /** Sets a limiter pipe's level the way a gate's action does: {@code PipeEventActionActivate} makes the behaviour
      *  reconfigure its flow itself, so the pipe's answer is immediate (the off level is index 0 of the limit list,
      *  the full rate the last -- the list runs from the lowest limit up). */
-    private static void setLimiterLevel(TilePipeHolder pipe, IAction action) {
+    public static void setLimiterLevel(TilePipeHolder pipe, IAction action) {
         pipe.fireEvent(new PipeEventActionActivate(pipe, action, new IStatementParameter[0], EnumPipePart.CENTER));
     }
 

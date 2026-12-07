@@ -25,6 +25,7 @@ import buildcraft.api.mj.MjAPI;
 import buildcraft.api.properties.BuildCraftProperties;
 import buildcraft.api.robots.DockingStation;
 import buildcraft.api.robots.IRobotAccess;
+import buildcraft.api.robots.IRobotRegistry;
 import buildcraft.api.robots.RobotManager;
 import buildcraft.api.statements.IStatement;
 import buildcraft.api.statements.IStatementParameter;
@@ -46,6 +47,7 @@ import buildcraft.robotics.BCRoboticsStatements;
 import buildcraft.robotics.DockingStationPipe;
 import buildcraft.robotics.RfStationTestSupport;
 import buildcraft.robotics.RobotStationPluggable;
+import buildcraft.robotics.RobotStationPluggableTester;
 import buildcraft.robotics.ZonePinnedRobot;
 import buildcraft.robotics.ai.AIRobotUnload;
 import buildcraft.robotics.entity.EntityRobot;
@@ -57,6 +59,7 @@ import buildcraft.silicon.gate.GateVariant;
 import buildcraft.silicon.plug.PluggableGate;
 import buildcraft.transport.BCTransportBlocks;
 import buildcraft.transport.BCTransportItems;
+import buildcraft.transport.BCTransportStatements;
 import buildcraft.transport.tile.TilePipeHolder;
 
 /**
@@ -694,5 +697,131 @@ public class PickerCarrierTester {
             scope.close();
             throw thrown;
         }
+    }
+
+    // ---------- idle charger: the dock a live-charger trip leaves stays claimed (#268) ----------
+
+    /** The work budget of the idle-dock claim poll, counted from the arena cell ticking like the recharge polls: the
+     *  two stations' registration, the short flight between them and the settle below. The poll's own budget adds
+     *  {@code EntityArenaUtil.CELL_READY_TICKS}, and the manifest's {@code max_ticks} stays above that sum. */
+    private static final int IDLE_CLAIM_WORK_TICKS = 300;
+
+    /** Polls the robot may sit docked on the live charger with the idle dock still claimed before that is a failure:
+     *  the recharge gives the dock back on its first cycle after the dock (the goto that docks it ends inside the
+     *  previous cycle), so a poll can see "docked, still claimed" for a tick, never for ten. */
+    private static final int IDLE_CLAIM_SETTLE_POLLS = 10;
+
+    /** #268 end to end: a robot docked on an IDLE charger (a limiter pipe switched to its off level) whose recharge
+     *  sets off for a LIVE one keeps a plain claim on the idle dock while it is in flight, so no other robot can take
+     *  it and a trip that fails has it to come back to; the claim is given back once the robot has docked on the live
+     *  charger. The robot is docked by hand on the idle station and given a charge that affords the short trip but is
+     *  far from full ({@code AIRobotRecharge.affordableTripPower}); {@code AIRobotMain} starts the recharge on its
+     *  first cycle (below {@code SAFETY_POWER}), and a recharge that starts on an idle dock searches for a live
+     *  charger at once, so the test need not wait out the retry interval of a recharge already waiting there. The
+     *  live charger is a stone kinesis pipe with no engine behind it: {@code providesPower} asks the flow type, and a
+     *  charger that never charges keeps the recharge running, so it cannot end (and free the claim) on its own.
+     *  Before the claim, the idle station read free the moment the robot undocked. Own environment, as every recharge
+     *  test: the station search is dimension-wide. */
+    public static void robotLeavingIdleChargerKeepsItsDockClaimedUntilDockedOnLiveCharger(GameTestHelper helper) {
+        BlockPos livePipeRel = new BlockPos(1, 4, 6);
+        BlockPos idlePipeRel = new BlockPos(3, 4, 6);
+        // The two pipes can sit in different chunks: force the whole cell, and start the work budget once it ticks.
+        EntityArenaUtil.forceLoadCell(helper);
+
+        TilePipeHolder livePipe = placePowerPipe(helper, livePipeRel, BCTransportItems.PIPE_STONE_POWER.get());
+        livePipe.replacePluggable(Direction.WEST,
+                new RobotStationPluggable(BCRoboticsPlugs.robotStation, livePipe, Direction.WEST));
+        TilePipeHolder idlePipe = placePowerPipe(helper, idlePipeRel, BCTransportItems.PIPE_IRON_POWER.get());
+        idlePipe.replacePluggable(Direction.WEST,
+                new RobotStationPluggable(BCRoboticsPlugs.robotStation, idlePipe, Direction.WEST));
+
+        EntityRobot[] robot = { null };
+        boolean[] sawFlight = { false };
+        int[] dockedStillClaimed = { 0 };
+        EntityArenaUtil.tickUntil(helper, EntityArenaUtil.CELL_READY_TICKS + IDLE_CLAIM_WORK_TICKS,
+                EntityArenaUtil.whenCellTicking(helper, EntityArenaUtil.CELL_READY_TICKS, IDLE_CLAIM_WORK_TICKS, () -> {
+                    DockingStationPipe live = stationAt(helper, livePipeRel, Direction.WEST);
+                    DockingStationPipe idle = stationAt(helper, idlePipeRel, Direction.WEST);
+                    if (live == null || idle == null) {
+                        return false;
+                    }
+                    if (robot[0] == null) {
+                        // Switched off only now, with both stations registered: the pipe answers at once.
+                        RobotStationPluggableTester.setLimiterLevel(idlePipe,
+                                BCTransportStatements.ACTION_IRON_POWER_LIMIT[0]);
+                        helper.assertTrue(idle.isIdleCharger() && !idle.providesPower(),
+                                "precondition: the iron kinesis limiter at its off level is an idle charger");
+                        helper.assertTrue(live.providesPower() && !live.isIdleCharger(),
+                                "precondition: the stone kinesis pipe is a live charger");
+
+                        IRobotRegistry registry = RobotManager.registryProvider.getRegistry(helper.getLevel());
+                        ZonePinnedRobot spawned = new ZonePinnedRobot(helper, BoardRobotEmptyNBT.INSTANCE);
+                        Vec3 at = Vec3.atCenterOf(helper.absolutePos(idlePipeRel)).add(-0.5, 0, 0);
+                        spawned.setPos(at.x, at.y, at.z);
+                        // Below SAFETY_POWER, so the ladder starts the recharge on the first cycle; far above what
+                        // the trip to a live charger two blocks off is made on, and far below the full threshold.
+                        spawned.getBattery().addPower(1000L * MjAPI.MJ, false);
+                        spawned.setUniqueRobotId(registry.getNextRobotId());
+                        // A plain claim and a dock, as a robot that flew there and waits has: its home is not here.
+                        helper.assertTrue(idle.take(spawned), "precondition: the robot claims the idle dock");
+                        helper.assertTrue(idle.robotIdTaking() == spawned.getRobotId(),
+                                "precondition: the idle dock is held under the robot's own id");
+                        spawned.dock(idle);
+                        helper.getLevel().addFreshEntity(spawned);
+                        robot[0] = spawned;
+                        return false;
+                    }
+
+                    long id = robot[0].getRobotId();
+                    DockingStation dockedOn = robot[0].getDockingStation();
+                    if (dockedOn == null) {
+                        // In flight: the dock it left is the thing this change keeps.
+                        sawFlight[0] = true;
+                        helper.assertTrue(idle.robotIdTaking() == id,
+                                "a robot in flight from the idle charger must keep its claim on the dock it left"
+                                        + " (robot " + id + "), but the idle station is held by robot "
+                                        + idle.robotIdTaking() + (idle.isTaken() ? "" : " (free)"));
+                        return false;
+                    }
+                    if (dockedOn == idle) {
+                        // Not ticked yet, or (once it has flown) a trip that failed and came back.
+                        helper.assertTrue(!sawFlight[0],
+                                "the trip to the live charger failed: the robot is back on the idle charger");
+                        return false;
+                    }
+                    helper.assertTrue(dockedOn == live,
+                            "the robot docked on a station that is neither of this test's: " + dockedOn);
+                    helper.assertTrue(sawFlight[0],
+                            "the robot docked on the live charger without ever being seen in flight, so the claim on"
+                                    + " the idle dock was never observed");
+                    if (!idle.isTaken()) {
+                        return true;
+                    }
+                    helper.assertTrue(++dockedStillClaimed[0] <= IDLE_CLAIM_SETTLE_POLLS,
+                            "docked on the live charger, the robot must give the idle dock back, but it still holds it"
+                                    + " after " + IDLE_CLAIM_SETTLE_POLLS + " polls (held by robot "
+                                    + idle.robotIdTaking() + ")");
+                    return false;
+                }, () -> "robot spawned: " + (robot[0] != null)
+                        + (robot[0] == null ? "" : ", in flight seen: " + sawFlight[0] + ", docked on: "
+                                + robot[0].getDockingStation() + ", idle dock held by: "
+                                + (stationAt(helper, idlePipeRel, Direction.WEST) == null ? "n/a"
+                                        : stationAt(helper, idlePipeRel, Direction.WEST).robotIdTaking()))),
+                () -> {
+                    DockingStationPipe live = stationAt(helper, livePipeRel, Direction.WEST);
+                    DockingStationPipe idle = stationAt(helper, idlePipeRel, Direction.WEST);
+                    helper.assertTrue(robot[0].getDockingStation() == live && live.robotIdTaking() == robot[0].getRobotId(),
+                            "the robot must end docked on, and holding, the live charger");
+                    helper.assertTrue(!idle.isTaken(),
+                            "the idle dock must be free once the robot is docked on the live charger, held by robot "
+                                    + idle.robotIdTaking());
+                    helper.succeed();
+                },
+                "a robot waiting on an idle charger never flew to the live one and docked there",
+                () -> {
+                    EntityArenaUtil.discard(robot[0]);
+                    RfStationTestSupport.removeStation(helper, helper.absolutePos(livePipeRel), Direction.WEST);
+                    RfStationTestSupport.removeStation(helper, helper.absolutePos(idlePipeRel), Direction.WEST);
+                });
     }
 }

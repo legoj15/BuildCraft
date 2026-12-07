@@ -1,0 +1,9 @@
+{
+    "type": "minecraft:function",
+    "function": "buildcraftunofficial:robot_idle_charger_dock_claimed_during_live_trip",
+    "environment": "buildcraftunofficial:robot_recharge_idle_dock",
+    "structure": "minecraft:empty",
+    "max_ticks": 610,
+    "setup_ticks": 0,
+    "required": true
+}

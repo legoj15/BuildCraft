@@ -1317,6 +1317,8 @@ public class BuildCraftGameTests {
         reg.accept("buildcraftunofficial:robot_low_power_unloaded_home_recharges_at_powered_station", () -> buildcraft.robotics.boards.PickerCarrierTester::lowPowerRobotWithUnloadedHomeRechargesAtPoweredStation);
         // ...and the same leg when the only power is Forge Energy on an RF kinesis pipe.
         reg.accept("buildcraftunofficial:robot_low_power_recharges_at_rf_station", () -> buildcraft.robotics.boards.PickerCarrierTester::lowPowerRobotRechargesAtRfStation);
+        // ...and the dock a robot waiting on a switched-off charger leaves for a live one stays claimed in flight (#268).
+        reg.accept("buildcraftunofficial:robot_idle_charger_dock_claimed_during_live_trip", () -> buildcraft.robotics.boards.PickerCarrierTester::robotLeavingIdleChargerKeepsItsDockClaimedUntilDockedOnLiveCharger);
 
         // Robotics Ph5 — the board-catalog AIs, driven SYNCHRONOUSLY on unadded robots (search is pure block
         // computation; the goto leg's delta movement is applied by hand, as the entity tick would): the block

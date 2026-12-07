@@ -281,6 +281,36 @@ public class AIRobotStationFallbackTest {
                 "with none reachable the robot still sleeps where it is, got " + parent.getActiveAI());
     }
 
+    /** A robot that cannot get home and finds no powered station in reach either still tries an idle charger
+     *  before it sleeps (#264, #268): docked on a switched-off charger it is charged the moment the pipe is
+     *  switched back on, which beats draining its battery in mid-air. */
+    @Test
+    public void goingToSleepFallsBackToAnIdleChargerWhenNoPoweredStationCanBeReached() {
+        BlockPos idlePos = new BlockPos(20, 64, 0);
+        Station idle = new Station(idlePos, false, true);
+        robot.setRegistry(new MockRobotAccess.InertRobotRegistry() {
+            @Override
+            public Collection<DockingStation> getStations() {
+                return List.of(stations.get(0), stations.get(1), idle);
+            }
+
+            @Override
+            public DockingStation getStation(BlockPos pos, Direction side) {
+                asked.add(pos);
+                return null; // unreachable: the goto fails
+            }
+        });
+        robot.setLinkedStation(new Station(HOME, false));
+        Parent parent = new Parent(robot);
+
+        parent.startDelegateAI(new AIRobotGotoSleep(robot, RobotSleepReason.NO_WORK));
+
+        Assertions.assertEquals(List.of(HOME, NEAR, FAR, idlePos), asked,
+                "home first, then every powered station nearest first, then the idle charger");
+        Assertions.assertTrue(parent.getActiveAI() instanceof AIRobotSleep,
+                "with nothing reachable at all the robot still sleeps, got " + parent.getActiveAI());
+    }
+
     @Test
     public void aRobotWithNoHomeStillSleepsWhereItIs() {
         Parent parent = new Parent(robot);

@@ -16,6 +16,8 @@ import buildcraft.api.robots.AIRobot;
 import buildcraft.api.robots.DockingStation;
 import buildcraft.api.robots.IRobotAccess;
 import buildcraft.robotics.IStationFilter;
+import buildcraft.robotics.JobClaim;
+import buildcraft.robotics.StationIndex;
 
 /** Flies the robot to a power-providing station and recharges. Releases every resource lock first (the robot
  *  is going away), drops all motion, and terminates once the battery reaches the headroom threshold —
@@ -26,8 +28,10 @@ import buildcraft.robotics.IStationFilter;
  *  it and waits, and tries the live search again every {@link #IDLE_RETRY_TICKS}. From that wait it sets off
  *  only for a live charger it can afford the trip to, however low its charge is (#267): the search itself is a
  *  sweep of the registry that moves nothing, so it always runs, and the charge decides per station, from its
- *  distance, whether the trip is made. A dock that can neither charge nor be waited on (an RF station closed
- *  by config) ends the recharge as a failure, unless the battery has already reached the threshold. */
+ *  distance, whether the trip is made. The dock such a trip leaves stays claimed for the robot until the trip
+ *  is over (#268), so a flight that fails has that dock to come back to. A dock that can neither
+ *  charge nor be waited on (an RF station closed by config) ends the recharge as a failure, unless the battery
+ *  has already reached the threshold. */
 public class AIRobotRecharge extends AIRobot implements StationOutcome {
 
     public AIRobotRecharge(IRobotAccess iRobot) {
@@ -87,6 +91,13 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
     /** Ticks spent waiting on an idle charger since the last live search. */
     private int idleWaitTicks;
 
+    /** The dock a live-charger trip leaves behind, held for this robot until the trip is over (#268): without it
+     *  another robot could take the idle dock while the flight is out, and a failed trip's idle fallback would
+     *  have to find another idle charger the trip's charge rule ({@link #canAffordTripTo}) never budgeted for.
+     *  Given back once the robot is docked again or the recharge ends. Not saved: a recharge is never read back
+     *  from a save. */
+    private final JobClaim<StationIndex> leftDock = JobClaim.station(robot, JobClaim.OnReload.FORGET);
+
     @Override
     public long getPowerCost() {
         return 0;
@@ -117,6 +128,11 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
             terminate();
             return;
         }
+        // Docked again, so the dock the last trip left is not this recharge's to hold any more (#268). Back on
+        // the station left, the release changes nothing: DockingStation.canRelease is false for the robot's
+        // dock, and a claim the robot held before this latch took one (its home) is never given back by it.
+        // Docked on another station, the one left goes free.
+        leftDock.release();
         if (dock.providesPower()) {
             // Still charging.
             waitingOnIdleCharger = false;
@@ -131,8 +147,9 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
             // is the trip, per station, inside the search — before anything undocks the robot. A retry that
             // finds nothing affordable does not move the robot, and the idle fallback that follows picks the
             // station it sits on at once (AIRobotSearchStation). A retry that finds one undocks the robot to
-            // fly there; if that fails, on the spot or part of the way, the idle fallback docks it again from
-            // wherever it is, which is why the trip is made only on charge that covers getting back.
+            // fly there, and the dock left stays claimed for the robot until the trip ends (#268); if that
+            // trip fails, on the spot or part of the way, the idle fallback has that dock to come back to (or a
+            // nearer idle one), which is why the trip is made only on charge that covers getting back.
             waitingOnIdleCharger = true;
             if (++idleWaitTicks >= IDLE_RETRY_TICKS) {
                 idleWaitTicks = 0;
@@ -147,6 +164,14 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
         terminate();
     }
 
+    /** Gives back the claim on the dock a trip left behind: {@code end()} runs on both terminate and abort, so a
+     *  recharge that fails or is aborted never keeps it (#268). Usually a no-op for a docked robot, since
+     *  update() released it already; not when the recharge ends on the charge threshold before that release. */
+    @Override
+    public void end() {
+        leftDock.release();
+    }
+
     /** Sends the robot to the nearest live charger, and on a failed flight to the next-nearest one (not 7.1.x's
      *  nearest only: a goto is capped at ~96 blocks, so a robot that wandered further than that from the nearest
      *  one would shut down with another in reach). A robot that leaves an idle charger to look is safe where
@@ -157,10 +182,20 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
     private void searchForLiveCharger(boolean fromIdleCharger) {
         idleSearch = false;
         affordabilityGated = fromIdleCharger;
+        // The dock this trip leaves, if it leaves one: remembered before anything undocks the robot.
+        DockingStation left = fromIdleCharger ? robot.getDockingStation() : null;
         IStationFilter live = fromIdleCharger
                 ? station -> station.providesPower() && canAffordTripTo(station)
                 : POWERED;
         startDelegateAI(new AIRobotSearchAndGotoStation(robot, live, null, !fromIdleCharger));
+        // startDelegateAI runs the delegate chain's start() before it returns, and AIRobotGotoBlock.start()
+        // undocks the robot, so the dock it left is free right now. Nothing runs between that undock and this
+        // line, so no other robot can get in; the claim holds the dock for this robot until the trip is over
+        // (#268). The undock guard is what keeps a test's mock robot (never an undocking one) away from the
+        // station claimer's cast to the entity.
+        if (left != null && robot.getDockingStation() == null && left.index() != null && left.side() != null) {
+            leftDock.claim(new StationIndex(left));
+        }
     }
 
     /** Whether the robot's charge covers a trip to {@code station}: a path search that finds nothing, the flight

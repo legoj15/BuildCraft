@@ -19,7 +19,9 @@ import buildcraft.robotics.entity.RobotSleepReason;
  *  <p>Not 7.1.x, which slept wherever it was when home could not be reached: a robot that cannot get home docks at
  *  the nearest powered station it CAN reach, trying them in order of distance, and sleeps there, so a robot that
  *  wandered out of its home's reach (a goto is capped at ~96 blocks) is not left to drain its battery in mid-air.
- *  With no station in reach - or no home at all - it still sleeps where it is.
+ *  Failing that, it tries a switched-off charger ({@link DockingStation#isIdleCharger}, #264, #268) and sleeps
+ *  there, where it is charged once the pipe is switched back on. With no station in reach - or no home at all -
+ *  it still sleeps where it is.
  *
  *  <p>Also not 7.1.x: every sleep says why ({@link RobotSleepReason}), for the Robot Goggles label. There is
  *  deliberately no constructor without one, so a board cannot go to sleep for no stated reason - which also means this
@@ -29,6 +31,10 @@ import buildcraft.robotics.entity.RobotSleepReason;
 public class AIRobotGotoSleep extends AIRobot {
 
     private final RobotSleepReason reason;
+
+    /** Whether the running search-and-goto is the idle-charger fallback rather than the powered-station one. The
+     *  two delegates are the same class, so this is the only way to tell which one ended. */
+    private boolean idleFallbackTried;
 
     public AIRobotGotoSleep(IRobotAccess iRobot, RobotSleepReason reason) {
         super(iRobot);
@@ -60,7 +66,18 @@ public class AIRobotGotoSleep extends AIRobot {
                 startDelegateAI(fallback);
             }
         } else if (ai instanceof AIRobotSearchAndGotoStation) {
-            startDelegateAI(new AIRobotSleep(robot));
+            if (!ai.success() && !idleFallbackTried) {
+                // No powered station in reach either: a switched-off charger (#264, #268) is the last station
+                // to try - sleeping docked on one, the robot is charged the moment the pipe is switched back
+                // on, rather than draining its battery in mid-air.
+                idleFallbackTried = true;
+                AIRobotSearchAndGotoStation fallback =
+                        new AIRobotSearchAndGotoStation(robot, AIRobotRecharge.IDLE, null, true);
+                fallback.exclude(robot.getLinkedStation()); // already tried
+                startDelegateAI(fallback);
+            } else {
+                startDelegateAI(new AIRobotSleep(robot));
+            }
         } else if (ai instanceof AIRobotSleep) {
             terminate();
         }

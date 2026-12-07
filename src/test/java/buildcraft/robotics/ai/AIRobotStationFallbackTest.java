@@ -104,14 +104,15 @@ public class AIRobotStationFallbackTest {
         Assertions.assertSame(idle, robot.getDockingStation(), "and the robot is still docked on the idle charger");
     }
 
-    /** A robot waiting on an idle charger leaves it for a live one only with charge to spare: a flight
-     *  undocks it and drains it, and a robot that runs flat off its dock is shut down for good. With less than
-     *  {@code AIRobotRecharge.IDLE_LEAVE_POWER} it stays where the wait costs nothing, both when the recharge
-     *  starts and at each retry. With it, a retry tries the nearest live charger and no other: the floor pays for
-     *  one failed trip, and a tour of every live charger the robot cannot reach would run it flat off its dock.
-     *  A retry that fails leaves the recharge waiting on the idle charger. */
+    /** A robot waiting on an idle charger sets off only for a live charger it can afford the trip to (#267):
+     *  the trip undocks it and drains it, and the main AI shuts a robot down for good the moment it is flat
+     *  off a dock, so the decision is made per station, from its distance, inside the search — before anything
+     *  undocks the robot. Just under the price of the nearest live charger, no live station is tried across
+     *  retries and the recharge goes on waiting; at that price the nearest one is tried, and no other. A robot
+     *  that can afford the nearest live charger but not a farther one never tries the farther one after the
+     *  nearest fails: one retry is one trip. */
     @Test
-    public void aNearlyFlatRobotOnAnIdleChargerDoesNotSetOffForALiveOne() {
+    public void aRobotOnAnIdleChargerSetsOffOnlyForALiveChargerItCanAfford() {
         Station idle = new Station(HOME, false, true);
         robot.setDockingStation(idle);
         // The two powered stations stay listed and unreachable; the idle one resolves, as a real one would.
@@ -131,34 +132,67 @@ public class AIRobotStationFallbackTest {
             }
         });
 
-        robot.getBattery().setStored(AIRobotRecharge.IDLE_LEAVE_POWER - 1);
+        // The trip prices come from the affordability constants, through the same helper the recharge asks.
+        long nearTrip = AIRobotRecharge.affordableTripPower(robot.position(), NEAR);
+        long farTrip = AIRobotRecharge.affordableTripPower(robot.position(), FAR);
+        Assertions.assertTrue(nearTrip < farTrip,
+                "the farther charger is the dearer trip, or the steps below show nothing");
+
+        robot.getBattery().setStored(nearTrip - 1);
         Parent parent = new Parent(robot);
         AIRobotRecharge recharge = new AIRobotRecharge(robot);
         parent.startDelegateAI(recharge);
-        for (int i = 0; i < AIRobotRecharge.IDLE_RETRY_TICKS + 1; i++) {
+        for (int i = 0; i < 2 * AIRobotRecharge.IDLE_RETRY_TICKS + 2; i++) {
             recharge.update();
         }
 
-        Assertions.assertTrue(asked.isEmpty(), "too little charge to fly on: no live station is tried, got " + asked);
+        Assertions.assertTrue(asked.isEmpty(),
+                "every live charger is past what this charge covers: none is tried, got " + asked);
         Assertions.assertNull(parent.ended, "and the recharge goes on waiting on the idle charger");
         Assertions.assertSame(idle, robot.getDockingStation(), "docked where it was");
 
-        robot.getBattery().setStored(AIRobotRecharge.IDLE_LEAVE_POWER);
+        robot.getBattery().setStored(nearTrip);
         for (int i = 0; i < AIRobotRecharge.IDLE_RETRY_TICKS + 1; i++) {
             recharge.update();
         }
 
-        Assertions.assertEquals(List.of(NEAR), asked, "with charge to spare, the nearest live station is tried, alone");
+        Assertions.assertEquals(List.of(NEAR), asked,
+                "a live charger the charge covers the trip to is tried, alone");
         Assertions.assertNull(parent.ended, "and the failed retry leaves the recharge waiting");
         // This goto fails before it undocks; in the world a failed flight undocks the robot and the idle
         // fallback docks it again, which a game test would have to show.
         Assertions.assertSame(idle, robot.getDockingStation(), "on the idle charger");
+
+        // Enough for the near trip, one short of the far one: the far live charger is passed over, even after
+        // the near one fails.
+        asked.clear();
+        robot.getBattery().setStored(farTrip - 1);
+        for (int i = 0; i < AIRobotRecharge.IDLE_RETRY_TICKS + 1; i++) {
+            recharge.update();
+        }
+
+        Assertions.assertEquals(List.of(NEAR), asked,
+                "the nearest live charger alone again: one it cannot afford is never tried");
+        Assertions.assertNull(parent.ended, "and the recharge is still waiting on the idle charger");
+        Assertions.assertSame(idle, robot.getDockingStation(), "still on the idle charger");
+
+        // Enough for either trip: the far live charger is still not tried after the near one fails. One retry
+        // is one trip, because a tour of live chargers the robot cannot reach is paid for off its dock.
+        asked.clear();
+        robot.getBattery().setStored(farTrip);
+        for (int i = 0; i < AIRobotRecharge.IDLE_RETRY_TICKS + 1; i++) {
+            recharge.update();
+        }
+
+        Assertions.assertEquals(List.of(NEAR), asked,
+                "the nearest live charger alone, though the charge covers the next one too");
+        Assertions.assertNull(parent.ended, "and the recharge is still waiting");
     }
 
-    /** A recharge that starts on an idle charger (after a load, say) with charge to spare looks no further than
-     *  the nearest live charger either, for the same reason as a retry. */
+    /** A recharge that starts on an idle charger (after a load, say) applies the same rule as a retry (#267):
+     *  it looks no further than the nearest live charger, and sets off only when the charge covers the trip. */
     @Test
-    public void aRechargeStartedOnAnIdleChargerTriesTheNearestLiveOneOnly() {
+    public void aRechargeStartedOnAnIdleChargerTriesTheNearestLiveChargerItCanAfford() {
         Station idle = new Station(HOME, false, true);
         robot.setDockingStation(idle);
         robot.setRegistry(new MockRobotAccess.InertRobotRegistry() {
@@ -176,12 +210,26 @@ public class AIRobotStationFallbackTest {
                 return null;
             }
         });
-        robot.getBattery().setStored(AIRobotRecharge.IDLE_LEAVE_POWER);
-        Parent parent = new Parent(robot);
+        long nearTrip = AIRobotRecharge.affordableTripPower(robot.position(), NEAR);
+        long farTrip = AIRobotRecharge.affordableTripPower(robot.position(), FAR);
 
+        robot.getBattery().setStored(nearTrip - 1);
+        Parent parent = new Parent(robot);
         parent.startDelegateAI(new AIRobotRecharge(robot));
 
-        Assertions.assertEquals(List.of(NEAR), asked, "the nearest live station is tried, alone");
+        Assertions.assertTrue(asked.isEmpty(),
+                "no live charger within reach of this charge: the start searches and stays put, got " + asked);
+        Assertions.assertNull(parent.ended, "and the recharge waits on the idle charger");
+        Assertions.assertSame(idle, robot.getDockingStation(), "docked where it was");
+
+        // Enough for the near trip, one short of the far one.
+        asked.clear();
+        robot.getBattery().setStored(farTrip - 1);
+        parent = new Parent(robot);
+        parent.startDelegateAI(new AIRobotRecharge(robot));
+
+        Assertions.assertEquals(List.of(NEAR), asked,
+                "the nearest live charger the charge covers is tried, alone; one it cannot afford is not");
         Assertions.assertNull(parent.ended, "and the recharge waits on the idle charger");
     }
 

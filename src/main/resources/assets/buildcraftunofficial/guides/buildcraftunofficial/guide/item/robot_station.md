@@ -20,7 +20,7 @@ Right-click any face of a pipe to attach a station there. Then right-click the s
 
 ## What the pipe decides
 
-On a kinesis (power) pipe the station charges a docked robot from the pipe's power. On a **Wooden item pipe** the station can hand out items from the inventory on the pipe's extraction face, and on a Wooden fluid pipe it can hand out fluid the same way. On any item pipe a station can take cargo from a robot and push it into the pipe. A station on a cobblestone pipe, say, can only accept deliveries.
+On a kinesis (power) pipe the station charges a docked robot from the pipe's power; on an iron or diamond pipe set to its off level it charges nothing, and a robot with no other charger waits there. On a **Wooden item pipe** the station can hand out items from the inventory on the pipe's extraction face, and on a Wooden fluid pipe it can hand out fluid the same way. On any item pipe a station can take cargo from a robot and push it into the pipe. A station on a cobblestone pipe, say, can only accept deliveries.
 
 ## What the gate decides
 

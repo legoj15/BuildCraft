@@ -8,7 +8,7 @@ A Diamond FE Pipe carries Forge Energy at the highest rate of any pipe and can t
 <recipes stack="buildcraftunofficial:pipe_diamond_rf"/>
 
 <chapter name="Pipe Mechanics"/>
-The Diamond FE Pipe carries up to 2,560 FE/t by default - the highest of any FE Pipe - and, like the Iron FE Pipe, acts as a limiter. Right-click it with a wrench to cycle the cap through seven steps, from its full rate down to nothing, so even the largest line can be metered precisely.
+The Diamond FE Pipe carries up to 2,560 FE/t by default - the highest of any FE Pipe - and, like the Iron FE Pipe, acts as a limiter. Right-click it with a wrench to cycle the cap through seven steps, from its full rate down to nothing, so even the largest line can be metered precisely. A Docking Station on a pipe set to nothing charges no robots until the cap is raised again.
 
 The current limit is shown on the pipe and confirmed in an on-screen message each time you change it. Forge Energy is fed into the network by a Wooden FE Pipe.
 <link to="buildcraftunofficial:pipe/wood_rf"/>

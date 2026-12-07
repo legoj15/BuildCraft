@@ -124,8 +124,14 @@ public record RobotStatus(RobotActivity activity, @Nullable RobotSleepReason sle
         if (top instanceof AIRobotWaitForHome) {
             return of(RobotActivity.WAITING_FOR_HOME);
         }
-        if (top instanceof AIRobotRecharge) {
-            return of(RobotActivity.CHARGING);
+        if (top instanceof AIRobotRecharge recharge) {
+            // A recharge parked on a switched-off charger waits rather than charges; the recharge itself keeps
+            // the flag, derive() being too pure to ask a station (resolving its pipe is a side effect). A retry
+            // flight under it means the robot is out trying a live charger, which reads as charging like any
+            // other recharge flight.
+            return of(recharge.isWaitingOnIdleCharger() && !flyingBelow(recharge)
+                    ? RobotActivity.WAITING_FOR_POWER
+                    : RobotActivity.CHARGING);
         }
         if (mainAI instanceof AIRobotMain main && top == main.getOverridingAI()) {
             return of(RobotActivity.FOLLOWING_GATE);
@@ -168,6 +174,17 @@ public record RobotStatus(RobotActivity activity, @Nullable RobotSleepReason sle
     private static boolean asleepBelow(AIRobotGotoSleep goingToSleep) {
         for (AIRobot ai = goingToSleep.getDelegateAI(); ai != null; ai = ai.getDelegateAI()) {
             if (ai instanceof AIRobotSleep) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a flight runs anywhere below {@code ai}: the search-and-goto a recharge's retry starts flies
+     *  through {@code AIRobotGoto}s (a path flight, then a straight last leg) like every recharge flight. */
+    private static boolean flyingBelow(AIRobot ai) {
+        for (AIRobot below = ai.getDelegateAI(); below != null; below = below.getDelegateAI()) {
+            if (below instanceof AIRobotGoto) {
                 return true;
             }
         }

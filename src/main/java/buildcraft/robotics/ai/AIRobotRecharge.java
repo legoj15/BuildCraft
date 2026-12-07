@@ -8,8 +8,10 @@
  */
 package buildcraft.robotics.ai;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
+import buildcraft.api.mj.MjAPI;
 import buildcraft.api.robots.AIRobot;
 import buildcraft.api.robots.DockingStation;
 import buildcraft.api.robots.IRobotAccess;
@@ -18,13 +20,14 @@ import buildcraft.robotics.IStationFilter;
 /** Flies the robot to a power-providing station and recharges. Releases every resource lock first (the robot
  *  is going away), drops all motion, and terminates once the battery reaches the headroom threshold —
  *  {@code MAX_POWER - MAX_POWER/200} (Decision 3's re-pin-safe headroom, not 7.1.x's hard 500). A powered station
- *  it cannot reach is passed over for the next-nearest one (except from an idle charger, below). With no live charger in reach at all, a switched-off
- *  one ({@link DockingStation#isIdleCharger}, a limiter at its off level, #264) is somewhere to wait instead of a
- *  reason to work on and shut down for good: the robot heads for it and waits. While it holds charge to spare
- *  ({@link #IDLE_LEAVE_POWER}) it tries the live search again every {@link #IDLE_RETRY_TICKS}, and so moves to
- *  a live charger that has appeared; below that it stays where it is. A dock that can neither charge nor be
- *  waited on (an RF station closed by config) ends the recharge as a failure, unless the battery has already
- *  reached the threshold. */
+ *  it cannot reach is passed over for the next-nearest one (except from an idle charger, below). With no live
+ *  charger in reach at all, a switched-off one ({@link DockingStation#isIdleCharger}, a limiter at its off
+ *  level, #264) is somewhere to wait instead of a reason to work on and shut down for good: the robot heads for
+ *  it and waits, and tries the live search again every {@link #IDLE_RETRY_TICKS}. From that wait it sets off
+ *  only for a live charger it can afford the trip to, however low its charge is (#267): the search itself is a
+ *  sweep of the registry that moves nothing, so it always runs, and the charge decides per station, from its
+ *  distance, whether the trip is made. A dock that can neither charge nor be waited on (an RF station closed
+ *  by config) ends the recharge as a failure, unless the battery has already reached the threshold. */
 public class AIRobotRecharge extends AIRobot implements StationOutcome {
 
     public AIRobotRecharge(IRobotAccess iRobot) {
@@ -37,17 +40,9 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
         robot.setDeltaMovement(Vec3.ZERO);
 
         DockingStation dock = robot.getDockingStation();
-        if (!mustStayOnIdleCharger(dock)) {
-            // A robot already on an idle charger (a recharge begun again after a load) is as safe there as one
-            // at a retry, and looks no further than the nearest live charger either.
-            searchForLiveCharger(dock == null || !dock.isIdleCharger());
-        }
-    }
-
-    /** Whether the robot sits on an idle charger with too little charge to fly anywhere else: update() then
-     *  waits there without a search. */
-    private boolean mustStayOnIdleCharger(DockingStation dock) {
-        return dock != null && dock.isIdleCharger() && robot.getPower() < IDLE_LEAVE_POWER;
+        // A robot already on an idle charger (a recharge begun again after a load) is as safe there as one
+        // at a retry, and can afford no more of a trip than one at a retry either.
+        searchForLiveCharger(dock != null && dock.isIdleCharger());
     }
 
     /** The stations a robot can charge at. */
@@ -60,19 +55,15 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
      *  moved to without running the search every tick. */
     static final int IDLE_RETRY_TICKS = 200;
 
-    /** The least charge a robot waiting on an idle charger leaves it with. A flight undocks the robot and drains
-     *  it, and the main AI shuts a robot down for good the moment it is flat off a dock, so one with less than
-     *  this stays where the wait costs nothing. The trip can fail, and then the robot flies back: at 0.3 MJ a tick
-     *  and ten ticks a block, a straight flight at the full reach of a goto (~96 blocks) costs about 290 MJ each
-     *  way, and a path search that finds nothing up to 300 MJ. Half the safety level (1,000 MJ) covers one such
-     *  trip out and back with a failed search, with about 20 blocks each way to spare for a route that winds
-     *  (the reach limits a path's weight, not its length), and a robot that spent it is under the floor and
-     *  does not set off again; a retry tries the nearest live charger only, so one retry is one such trip, as
-     *  long as the idle charger it left is still there to come back to. A longer
-     *  winding route, or a flight given up part of the way (which has paid for the search that found the way
-     *  out and pays for one back, a few MJ each in open air), can still cost more: that is the risk every low
-     *  robot's recharge flight runs. */
-    static final long IDLE_LEAVE_POWER = IRobotAccess.SAFETY_POWER / 2;
+    /** What a flight costs per block travelled: flying draws 0.3 MJ a tick at ten ticks a block. */
+    static final long FLIGHT_POWER_PER_BLOCK = 3 * MjAPI.MJ;
+
+    /** What a path search that finds nothing can cost before the robot gives up on it. */
+    static final long FAILED_SEARCH_POWER = 300 * MjAPI.MJ;
+
+    /** What the flights out and back cost per block of straight-line distance, with a quarter extra for a route
+     *  that winds (the reach limits a path's weight, not its length). */
+    static final long ROUND_TRIP_POWER_PER_BLOCK = FLIGHT_POWER_PER_BLOCK * 2 * 5 / 4;
 
     private boolean stationUnavailable;
 
@@ -81,12 +72,30 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
      *  one ended. */
     private boolean idleSearch;
 
+    /** Whether the running live search-and-goto is gated by the trip rule of {@link #canAffordTripTo}, as it is
+     *  while the robot waits on an idle charger. That search's own report of why it failed answers the same
+     *  gated question, so a live charger that exists but is too far to afford comes out of it as "none"; where
+     *  the plain existence question is wanted, {@link #POWERED} is asked instead. */
+    private boolean affordabilityGated;
+
+    /** Whether the robot last sat docked on an idle charger this recharge is waiting out (#266), as the goggles
+     *  label tells a wait from a charge. Maintained by update() from the dock the robot sits on, because the
+     *  status deriver must stay pure and a station's {@code isIdleCharger()} resolves its pipe, which is a side
+     *  effect. Not saved: a recharge is never read back from a save. */
+    private boolean waitingOnIdleCharger;
+
     /** Ticks spent waiting on an idle charger since the last live search. */
     private int idleWaitTicks;
 
     @Override
     public long getPowerCost() {
         return 0;
+    }
+
+    /** Whether the robot is waiting this recharge out on an idle charger. The status deriver also checks the
+     *  delegate chain before calling this a wait, so a retry flight in progress still reads as charging. */
+    public boolean isWaitingOnIdleCharger() {
+        return waitingOnIdleCharger;
     }
 
     @Override
@@ -110,24 +119,24 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
         }
         if (dock.providesPower()) {
             // Still charging.
+            waitingOnIdleCharger = false;
             idleWaitTicks = 0;
             return;
         }
         if (dock.isIdleCharger()) {
             // The pipe under this charger is switched off (a limiter at its off level, #264): wait rather than
             // fail the recharge and work on until the robot shuts down for good, but look for a live charger
-            // that has appeared every IDLE_RETRY_TICKS. A retry that finds no live station
-            // does not move the robot, and the idle fallback that follows picks the station it sits on at once
-            // (AIRobotSearchStation). A retry that finds one undocks the robot to fly there; if that fails, on the
-            // spot or part of the way, the idle fallback docks it again from wherever it is, so the retry is
-            // made only with charge to spare (IDLE_LEAVE_POWER).
+            // that has appeared every IDLE_RETRY_TICKS. The search is a sweep of the registry that moves
+            // nothing and costs nothing, so it runs however low the robot is (#267); what the charge decides
+            // is the trip, per station, inside the search — before anything undocks the robot. A retry that
+            // finds nothing affordable does not move the robot, and the idle fallback that follows picks the
+            // station it sits on at once (AIRobotSearchStation). A retry that finds one undocks the robot to
+            // fly there; if that fails, on the spot or part of the way, the idle fallback docks it again from
+            // wherever it is, which is why the trip is made only on charge that covers getting back.
+            waitingOnIdleCharger = true;
             if (++idleWaitTicks >= IDLE_RETRY_TICKS) {
                 idleWaitTicks = 0;
-                if (!mustStayOnIdleCharger(dock)) {
-                    // The nearest live charger only: the floor pays for one failed trip, and a tour of every
-                    // live charger the robot cannot reach would run it flat off its dock.
-                    searchForLiveCharger(false);
-                }
+                searchForLiveCharger(true);
             }
             return;
         }
@@ -141,10 +150,37 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
     /** Sends the robot to the nearest live charger, and on a failed flight to the next-nearest one (not 7.1.x's
      *  nearest only: a goto is capped at ~96 blocks, so a robot that wandered further than that from the nearest
      *  one would shut down with another in reach). A robot that leaves an idle charger to look is safe where
-     *  it is, so it tries the nearest only ({@code tryEveryStation} false). */
-    private void searchForLiveCharger(boolean tryEveryStation) {
+     *  it is, so it tries the nearest only ({@code tryEveryStation} false), and (#267) only one it can afford
+     *  the trip to: a flight undocks the robot and drains it, and the main AI shuts a robot down for good the
+     *  moment it is flat off a dock. A robot not on an idle charger has nothing safe to stay on, so it tries
+     *  every live station with no affordability rule. */
+    private void searchForLiveCharger(boolean fromIdleCharger) {
         idleSearch = false;
-        startDelegateAI(new AIRobotSearchAndGotoStation(robot, POWERED, null, tryEveryStation));
+        affordabilityGated = fromIdleCharger;
+        IStationFilter live = fromIdleCharger
+                ? station -> station.providesPower() && canAffordTripTo(station)
+                : POWERED;
+        startDelegateAI(new AIRobotSearchAndGotoStation(robot, live, null, !fromIdleCharger));
+    }
+
+    /** Whether the robot's charge covers a trip to {@code station}: a path search that finds nothing, the flight
+     *  out, and the flight back to the idle charger it leaves. */
+    private boolean canAffordTripTo(DockingStation station) {
+        return robot.getPower() >= affordableTripPower(robot.position(), station.getPos());
+    }
+
+    /** The least charge a trip from {@code from} to a charger at {@code to} is made on: {@link
+     *  #FAILED_SEARCH_POWER} for a path search that finds nothing, and {@link #ROUND_TRIP_POWER_PER_BLOCK} a
+     *  block of straight-line distance for the flights out and back. At the full reach of a goto (~96 blocks)
+     *  that is about 1,020 MJ; next to the robot it is about 308. A longer winding route, or a flight given up
+     *  part of the way (which has paid for the search that found the way out and pays for one back, a few MJ
+     *  each in open air), can still cost more: that is the risk every low robot's recharge flight runs. */
+    static long affordableTripPower(Vec3 from, BlockPos to) {
+        // The same three deltas AIRobotSearchStation ranks stations by.
+        double dx = from.x - to.getX();
+        double dy = from.y - to.getY();
+        double dz = from.z - to.getZ();
+        return (long) (FAILED_SEARCH_POWER + ROUND_TRIP_POWER_PER_BLOCK * Math.sqrt(dx * dx + dy * dy + dz * dz));
     }
 
     @Override
@@ -152,13 +188,17 @@ public class AIRobotRecharge extends AIRobot implements StationOutcome {
         if (ai instanceof AIRobotSearchAndGotoStation) {
             if (!ai.success()) {
                 if (!idleSearch) {
-                    // No live charger anywhere in reach: an idle charger is somewhere to wait rather than a
+                    // No live charger to fly to: an idle charger is somewhere to wait rather than a
                     // reason to work on and die (#264). A robot still docked on one is picked at once and stays
                     // exactly where it is; one that a failed retry undocked flies back to the nearest.
                     idleSearch = true;
-                    // Kept across the idle search: a live charger that exists but was busy or out of reach is
-                    // still the reason, should the idle search find nothing either.
-                    stationUnavailable = StationOutcome.unavailable(ai);
+                    // Kept across the idle search: a live charger that exists but was busy, out of reach or
+                    // (#267) too far to afford the trip to is still the reason, should the idle search find
+                    // nothing either. The gated search's own answer asks its affordability rule and calls such
+                    // a charger "none", so the plain POWERED filter is the one asked here.
+                    stationUnavailable = affordabilityGated
+                            ? AIRobotSearchStation.anyTaker(robot, POWERED, null, false)
+                            : StationOutcome.unavailable(ai);
                     startDelegateAI(new AIRobotSearchAndGotoStation(robot, IDLE, null, true));
                     return;
                 }

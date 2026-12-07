@@ -601,6 +601,7 @@
     "buildcraft.robot.activity.using_item": "使用物品中",
     "buildcraft.robot.activity.returning_home": "返回中",
     "buildcraft.robot.activity.returning_home.reason": "返回中：%s",
+    "buildcraft.robot.activity.waiting_for_power": "等待供能",
     "buildcraft.robot.sleep_reason.no_tool": "没有工具",
     "buildcraft.robot.sleep_reason.no_seeds": "没有种子",
     "buildcraft.robot.sleep_reason.no_item": "没有可用物品",

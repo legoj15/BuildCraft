@@ -92,6 +92,8 @@ public class AIRobotRechargeTest {
         Assertions.assertFalse(recharge.ended,
                 "a robot with no live charger waits docked on the switched-off one instead of giving up");
         Assertions.assertTrue(recharge.success(), "and nothing about it failed");
+        Assertions.assertTrue(recharge.isWaitingOnIdleCharger(),
+                "and the goggles label reads it as waiting for power, not charging");
     }
 
     /** The dock that is neither: a station that can no longer charge and is no idle charger either (an RF
@@ -141,6 +143,8 @@ public class AIRobotRechargeTest {
 
         Assertions.assertFalse(recharge.ended, "a robot still charging at a powered dock keeps waiting");
         Assertions.assertTrue(recharge.success(), "and nothing about it failed");
+        Assertions.assertFalse(recharge.isWaitingOnIdleCharger(),
+                "a robot at a live dock is charging, not waiting for power");
     }
 
     /** A docking station the test can switch the charger off under, as a limiter pipe at its off level is. */

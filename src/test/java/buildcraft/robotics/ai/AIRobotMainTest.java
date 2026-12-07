@@ -6,15 +6,20 @@
 package buildcraft.robotics.ai;
 
 import java.lang.reflect.Field;
+import java.util.Collection;
+import java.util.List;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 
 import buildcraft.api.mj.MjAPI;
 import buildcraft.api.robots.AIRobot;
+import buildcraft.api.robots.DockingStation;
 import buildcraft.api.robots.IRobotAccess;
 import buildcraft.api.robots.RobotManager;
 
@@ -108,19 +113,33 @@ public class AIRobotMainTest {
     }
 
     /** The twin of the test above for a switched-off charger (#264): a flat robot docked on an idle charger (a
-     *  limiter at its off level) is not shut down either. The recharge branch takes over instead and the
-     *  recharge stays running on that dock without a search (a flat robot has not the charge to fly anywhere),
-     *  so the robot is still there, still asking its pipe for power, when the pipe comes back on. */
+     *  limiter at its off level) is not shut down either. The recharge branch takes over instead and stays
+     *  running on that dock: the live search runs at any charge (#267) but finds nothing a flat robot can
+     *  afford the trip to, and the idle fallback that follows picks the dock it sits on, so the robot is still
+     *  there, still asking its pipe for power, when the pipe comes back on. The registry resolves the idle
+     *  station the way a real one would, which is what lets the fallback dock on it without a flight. */
     @Test
     public void flatPowerOnAnIdleChargerWaitsInsteadOfShuttingDown() {
         robot.getBattery().setStored(0);
-        robot.setDockingStation(new IdlePowerStationStub());
+        IdlePowerStationStub dock = new IdlePowerStationStub(new BlockPos(5, 64, 0), Direction.UP);
+        robot.setDockingStation(dock);
+        robot.setRegistry(new MockRobotAccess.InertRobotRegistry() {
+            @Override
+            public Collection<DockingStation> getStations() {
+                return List.of(dock);
+            }
+
+            @Override
+            public DockingStation getStation(BlockPos pos, Direction side) {
+                return dock.getPos().equals(pos) && dock.side() == side ? dock : null;
+            }
+        });
 
         AIRobotMain main = new AIRobotMain(robot);
         main.preempt(null);
 
         // Shutdown is skipped because the station is an idle charger; the recharge branch wins instead, and the
-        // recharge stays on that dock: a flat robot has not the charge to fly anywhere else.
+        // recharge stays on that dock: no live charger is within what a flat robot can afford.
         Assertions.assertTrue(main.getDelegateAI() instanceof AIRobotRecharge,
                 "a flat robot docked on an idle charger waits in a recharge, got " + main.getDelegateAI());
     }
@@ -468,6 +487,13 @@ public class AIRobotMainTest {
 
     /** A docking station that claims to provide power, for the "don't shut down on a charging plate" check. */
     private static class PowerStationStub extends buildcraft.api.robots.DockingStation {
+        PowerStationStub() {
+        }
+
+        PowerStationStub(BlockPos pos, Direction side) {
+            super(pos, side);
+        }
+
         @Override
         public Iterable<buildcraft.api.statements.StatementSlot> getActiveActions() {
             return java.util.Collections.emptyList();
@@ -490,6 +516,10 @@ public class AIRobotMainTest {
     /** A charging station whose pipe is switched off: no power for now, but a charger a flat robot waits on
      *  rather than shuts down. */
     private static class IdlePowerStationStub extends PowerStationStub {
+        IdlePowerStationStub(BlockPos pos, Direction side) {
+            super(pos, side);
+        }
+
         @Override
         public boolean providesPower() {
             return false;

@@ -7,7 +7,7 @@ The Docking Station is a pipe pluggable that robots dock on. The pipe it sits on
 <chapter name="Placing"/>
 Right-click any face of a pipe to attach a station there. Then right-click the station with a programmed <link inline="buildcraftunofficial:item/robot"/> to place the robot; that station becomes the robot's home and the robot is <bold>linked</bold> to it. A robot's home station must have two clear blocks in front of it. Sneak and right-click the robot with a wrench to take it back (a robot holding a tool gives up the tool first).
 <chapter name="What the pipe decides"/>
-On a kinesis (power) pipe the station charges a docked robot from the pipe's power. On a <bold>Wooden item pipe</bold> the station can hand out items from the inventory on the pipe's extraction face, and on a Wooden fluid pipe it can hand out fluid the same way. On any item pipe a station can take cargo from a robot and push it into the pipe. A station on a cobblestone pipe, say, can only accept deliveries.
+On a kinesis (power) pipe the station charges a docked robot from the pipe's power; on an iron or diamond pipe set to its off level it charges nothing, and a robot with no other charger waits there. On a <bold>Wooden item pipe</bold> the station can hand out items from the inventory on the pipe's extraction face, and on a Wooden fluid pipe it can hand out fluid the same way. On any item pipe a station can take cargo from a robot and push it into the pipe. A station on a cobblestone pipe, say, can only accept deliveries.
 <chapter name="What the gate decides"/>
 Charging needs no gate, but none of the item and fluid transfers above happen without a gate on the station's pipe saying so. The station actions are:
 <link to="buildcraftunofficial:action/station_provide_items"/>

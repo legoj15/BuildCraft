@@ -237,6 +237,17 @@ public class RobotRegistryTest {
 
         r.release(station, ROBOT_A);
         Assertions.assertFalse(r.stationsReservedBy(ROBOT_A).contains(index), "release removes it");
+
+        // #269: the index is by (pos, side), so a release through a station object that is no longer the one
+        // registered there must not drop the entry of a claim on the station that is.
+        TestDockingStation replacement = new TestDockingStation(new BlockPos(10, 64, 10), Direction.NORTH);
+        r.registerStation(replacement);
+        r.take(replacement, ROBOT_A);
+        r.release(station, ROBOT_A);
+        Assertions.assertTrue(r.stationsReservedBy(ROBOT_A).contains(index),
+                "a release through a removed station leaves the claim on the one registered in its place");
+        r.release(replacement, ROBOT_A);
+        Assertions.assertFalse(r.stationsReservedBy(ROBOT_A).contains(index), "the registered station's release removes it");
     }
 
     @Test

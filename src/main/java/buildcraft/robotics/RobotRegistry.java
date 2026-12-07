@@ -622,9 +622,18 @@ public class RobotRegistry extends SavedData implements IRobotRegistry, LegacySa
 
     @Override
     public synchronized void release(DockingStation station, long robotId) {
+        StationIndex index = new StationIndex(station);
+        // The per-robot index is by (pos, side), not by object. A caller that kept a station across its removal (a
+        // goto's or a recharge's latch, a delivery order's requester) gives back a stale object;
+        // if another station was registered at the same spot since and the robot claimed it, that entry is the new
+        // claim's, and dropping it would hide the claim from releaseResources for good (#269).
+        DockingStation registered = stations.get(index);
+        if (registered != null && registered != station) {
+            return;
+        }
         Set<StationIndex> taken = getStationsTakenByRobot(robotId);
         if (taken != null) {
-            taken.remove(new StationIndex(station));
+            taken.remove(index);
         }
     }
 

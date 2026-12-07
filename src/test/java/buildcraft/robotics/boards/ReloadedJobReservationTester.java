@@ -28,8 +28,10 @@ import buildcraft.api.robots.IRobotRegistry;
 import buildcraft.api.robots.ResourceId;
 import buildcraft.api.robots.ResourceIdBlock;
 import buildcraft.robotics.BCRoboticsEntities;
+import buildcraft.robotics.JobClaim;
 import buildcraft.robotics.RobotRegistryLiveTester.LiveStation;
 import buildcraft.robotics.StackRequest;
+import buildcraft.robotics.StationIndex;
 import buildcraft.robotics.ai.AIRobotDeliverRequested;
 import buildcraft.robotics.ai.AIRobotGotoBlock;
 import buildcraft.robotics.ai.AIRobotGotoStation;
@@ -490,6 +492,41 @@ public class ReloadedJobReservationTester {
                     "...but not the station robot A is docked at");
             r.robotA.undock();
             helper.assertFalse(station.isTaken(), "undocking is what frees it");
+            helper.succeed();
+        }
+    }
+
+    /** A station latch ({@code JobClaim.station}) whose station was removed and another registered at the same spot
+     *  while its claim was out: the latch took the old object, and the robot has since claimed the new one. Ending
+     *  the latch must leave the new claim in the registry's per-robot index - the old object's release dropped the
+     *  index entry the two share, and the registry's release of the robot's resources then passed the new
+     *  station by, leaving it claimed for good (#269). */
+    public static void stationLatchSparesAStationRegisteredInItsPlace(GameTestHelper helper) {
+        try (Robots r = new Robots(helper)) {
+            BlockPos pos = helper.absolutePos(STATION_REL);
+            LiveStation old = new LiveStation(pos, Direction.UP);
+            old.world = helper.getLevel();
+            r.registry.registerStation(old);
+            // Removal is by (pos, side), so this one cleanup takes away whichever station stands there at the end.
+            r.cleanup.add(() -> r.registry.removeStation(old));
+
+            JobClaim<StationIndex> visit = JobClaim.station(r.robotA, JobClaim.OnReload.RECLAIM);
+            helper.assertTrue(visit.claim(new StationIndex(old)) && old.robotIdTaking() == r.robotA.getRobotId(),
+                    "precondition: the latch claimed the station for robot A");
+
+            r.registry.removeStation(old);
+            LiveStation replacement = new LiveStation(pos, Direction.UP);
+            replacement.world = helper.getLevel();
+            r.registry.registerStation(replacement);
+            helper.assertTrue(replacement.take(r.robotA), "precondition: robot A claimed the station put in its place");
+
+            visit.release();
+
+            helper.assertTrue(replacement.robotIdTaking() == r.robotA.getRobotId(),
+                    "the latch never took the new station, so ending it leaves robot A's claim on it");
+            r.registry.releaseResources(r.robotA);
+            helper.assertFalse(replacement.isTaken(),
+                    "...and the registry still knows of that claim: releasing robot A's resources frees the station");
             helper.succeed();
         }
     }

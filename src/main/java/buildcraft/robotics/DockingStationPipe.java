@@ -132,6 +132,10 @@ public class DockingStationPipe extends DockingStation implements IRequestProvid
             }
             holder = iph;
         }
+        // A live server holder has no pipe only when its saved pipe could not be read (a pipe type that is gone) or
+        // was never saved, and it stays that way for the tile's life: the pipe and its plugs are read together and
+        // nothing gives a loaded tile a pipe later. So this removal is final on purpose and the plug need not
+        // register again (#272).
         if (holder.getPipe() == null) {
             RobotManager.registryProvider.getRegistry(world).removeStation(this);
             holder = null;

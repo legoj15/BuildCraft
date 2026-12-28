@@ -12,9 +12,10 @@ Without GuideME installed the files are inert.
 The output is GENERATED and committed: edit the guide sources under compat/buildcraft/ (or this script)
 and re-run it. The entries, titles and contents order come from guide_model.py, shared with
 guide-to-wiki.py. Translated guide pages are exported too: GuideME serves a language's pages from a
-<langcode>/ folder beside the default ones (falling back per page), so every locale dir under
-compat/buildcraft/guide/ becomes guides/buildcraftunofficial/guide/<langcode>/ with titles from that
-locale's lang file. What the conversion does with the parts GuideME has no equivalent for:
+_<langcode>/ folder beside the default ones (falling back per page), so every locale dir under
+compat/buildcraft/guide/ becomes guides/buildcraftunofficial/guide/_<langcode>/ with titles from that
+locale's lang file. The underscore is GuideME's rule: a folder without it is read as more default
+pages (#273). What the conversion does with the parts GuideME has no equivalent for:
   * lore / hints / details follow the in-game defaults (lore shown, hints and details hidden);
   * `<usages>` becomes a static "Used to craft" list built from the recipe JSONs;
   * recipes registered in code (assembly table) and BC's special recipe types are left out, since
@@ -554,8 +555,8 @@ def main():
             if not VALID_PAGE.fullmatch(path):
                 warn(f"[{loc}] page id '{path}' is not a valid resource path")
         # GuideME serves the default pages from the guide root and a language's pages from a
-        # <langcode>/ folder beside them, falling back per page — same overlay as the in-game book.
-        target = GUIDE_OUT if loc == "en_us" else GUIDE_OUT / loc
+        # _<langcode>/ folder beside them, falling back per page — same overlay as the in-game book.
+        target = GUIDE_OUT if loc == "en_us" else GUIDE_OUT / f"_{loc}"
         changed += sum(gen_io.write_text(target / path, text.rstrip() + "\n") for path, text in files.items())
         keep += [target / path for path in files]
         langs[loc] = dict(guide.lang)

@@ -81,6 +81,25 @@ class GuideMeExportStalenessTest {
             "The generated GuideME files differ from what the exporter wrote (edited by hand?)." + hint);
     }
 
+    /** GuideME reads a language's pages only from {@code _<langcode>/}. Without the underscore it takes them for more
+     *  pages of the default guide, so every language's entries show up at once (#273). */
+    @Test
+    void translatedPagesSitInUnderscoredLanguageFolders() throws IOException {
+        Path root = TestHelper.repoRoot();
+        TreeSet<String> locales = new TreeSet<>();
+        try (Stream<Path> dirs = Files.list(root.resolve(COMPAT + "guide"))) {
+            dirs.filter(Files::isDirectory).map(p -> p.getFileName().toString())
+                .filter(name -> !"en_us".equals(name)).forEach(locales::add);
+        }
+        assertTrue(!locales.isEmpty(), "No translated guide folders found under " + COMPAT + "guide");
+        for (String locale : locales) {
+            assertTrue(Files.isRegularFile(root.resolve(GUIDE_OUT + "/_" + locale + "/index.md")),
+                "GuideME finds no " + locale + " pages: they must be exported to _" + locale + "/");
+            assertTrue(Files.notExists(root.resolve(GUIDE_OUT + "/" + locale)),
+                "GuideME would show the pages in " + locale + "/ in every language");
+        }
+    }
+
     private static List<Path> inputFiles(Path root) throws IOException {
         List<Path> files = new ArrayList<>();
         files.add(root.resolve("scripts/guide_model.py"));
